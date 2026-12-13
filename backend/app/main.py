@@ -1,0 +1,333 @@
+from contextlib import asynccontextmanager
+from datetime import date
+import time
+from typing import Any, Optional
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.calculator import evaluate_deterministic_rules
+from app.database import get_conn, init_db
+from app.llm_service import (
+    answer_coverage_question,
+    classify_claim_triage,
+    extract_policy_identity,
+)
+from app.pdf_service import extract_pdf_pages
+from app.schemas import (
+    ClaimTriageRequest,
+    ClaimTriageResult,
+    CoverageAnswer,
+    CoverageQuestionRequest,
+    PolicyIdentity,
+    PolicyRecord,
+    PolicyType,
+    TriageDecision,
+)
+
+load_dotenv()
+
+
+def _build_demo_policy() -> tuple[str, int, str, PolicyIdentity]:
+    """Build a realistic multi-page Israeli car insurance policy in Hebrew."""
+    current_year = date.today().year
+    start = date(current_year, 1, 1)
+    end = date(current_year, 12, 31)
+
+    raw_text = (
+        f"--- [עמוד 1] ---\n"
+        f"חברת מגן ישראל ביטוח בע\"מ — פוליסת ביטוח רכב מקיף מס' CF-IL-{current_year}-88412.\n"
+        f"שם המבוטח: דניאל זילבר. תקופת הביטוח: {start.isoformat()} עד {end.isoformat()}.\n"
+        f"פרק א' — כיסוי נזקי תאונה, התנגשות, גניבה ושריפה עד תקרת כיסוי של 180,000 ש\"ח.\n"
+        f"ביטוח אחריות כלפי צד שלישי (צד ג') עד לסכום של 1,000,000 ש\"ח למקרה.\n\n"
+        f"--- [עמוד 2] ---\n"
+        f"דף רשימה — השתתפות עצמית והרחבות:\n"
+        f"השתתפות עצמית בסיסית לתאונה: 1,500 ש\"ח.\n"
+        f"הרחבת נהג צעיר (גילאי 21 עד 23 כולל): הפוליסה כוללת כיסוי לנהג צעיר בעל רישיון תקף, "
+        f"בכפוף לתוספת השתתפות עצמית של 750 ש\"ח מעבר להשתתפות הבסיסית.\n"
+        f"כיסוי שמשות ושירותי גרירה וחילוץ 24/7 כלול ללא השתתפות עצמית.\n\n"
+        f"--- [עמוד 3] ---\n"
+        f"חריגים כלליים ותנאים להגשת תביעה:\n"
+        f"1. הפוליסה אינה מכסה נהיגה תחת השפעת אלכוהול או סמים, או נהיגה ללא רישיון נהיגה תקף.\n"
+        f"2. הפוליסה אינה מכסה נזק שנגרם במתכוון או בעת השתתפות במרוצי רכב.\n"
+        f"3. בעת הגשת תביעה יש לצרף דוח שמאי, צילום רישיון נהיגה ותמונות מזירת האירוע "
+        f"(ובמקרה גניבה או פגע וברח — אישור משטרה)."
+    )
+
+    identity = PolicyIdentity(
+        policy_number=f"CF-IL-{current_year}-88412",
+        insurer_name="מגן ישראל ביטוח בע\"מ",
+        policy_type=PolicyType.CAR,
+        insured_name="דניאל זילבר",
+        start_date=start,
+        expiration_date=end,
+        base_deductible_ils=1500.0,
+        young_driver_covered=True,
+        young_driver_extra_deductible_ils=750.0,
+        max_coverage_limit_ils=180000.0,
+        key_coverages=[
+            "ביטוח מקיף לנזקי תאונה והתנגשות",
+            "ביטוח צד ג' עד 1,000,000 ₪",
+            "הרחבת נהג צעיר (גיל 21–23)",
+            "שמשות, גניבה ושירותי גרירה 24/7",
+        ],
+        key_exclusions=[
+            "נהיגה תחת השפעת אלכוהול או סמים",
+            "נהיגה ללא רישיון נהיגה תקף",
+            "נזק מכוון או השתתפות במרוצים",
+        ],
+    )
+    return f"demo_car_policy_{current_year}.pdf", 3, raw_text, identity
+
+
+def _insert_policy(
+    filename: str, page_count: int, raw_text: str, identity: PolicyIdentity
+) -> PolicyRecord:
+    """Persist a policy in SQLite and return its PolicyRecord."""
+    with get_conn() as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO policies (filename, page_count, raw_text, identity_json)
+            VALUES (?, ?, ?, ?);
+            """,
+            (filename, page_count, raw_text, identity.model_dump_json()),
+        )
+        policy_id = int(cursor.lastrowid)
+
+    return PolicyRecord(
+        id=policy_id,
+        filename=filename,
+        page_count=page_count,
+        **identity.model_dump(),
+    )
+
+
+def _log_audit(
+    endpoint: str,
+    policy_id: Optional[int],
+    latency_ms: int,
+    confidence_score: Optional[float],
+    decision_summary: str,
+) -> None:
+    """Record an AI/API execution entry in audit_logs."""
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO audit_logs (
+                endpoint, policy_id, latency_ms, confidence_score, decision_summary
+            ) VALUES (?, ?, ?, ?, ?);
+            """,
+            (endpoint, policy_id, latency_ms, confidence_score, decision_summary),
+        )
+
+
+def _get_policy_or_404(policy_id: int) -> tuple[PolicyRecord, str]:
+    """Fetch a stored policy and its raw text, or raise HTTP 404."""
+    with get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT id, filename, page_count, raw_text, identity_json
+            FROM policies
+            WHERE id = ?;
+            """,
+            (policy_id,),
+        ).fetchone()
+
+    if row is None:
+        raise HTTPException(status_code=404, detail="הפוליסה המבוקשת לא נמצאה במערכת.")
+
+    identity = PolicyIdentity.model_validate_json(row["identity_json"])
+    record = PolicyRecord(
+        id=row["id"],
+        filename=row["filename"],
+        page_count=row["page_count"],
+        **identity.model_dump(),
+    )
+    return record, row["raw_text"]
+
+
+def seed_demo_policy() -> PolicyRecord:
+    """Insert and return the built-in Hebrew car insurance demo policy."""
+    filename, page_count, raw_text, identity = _build_demo_policy()
+    return _insert_policy(filename, page_count, raw_text, identity)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    with get_conn() as conn:
+        count_row = conn.execute("SELECT COUNT(*) AS cnt FROM policies;").fetchone()
+        if count_row is not None and count_row["cnt"] == 0:
+            seed_demo_policy()
+    yield
+
+
+app = FastAPI(
+    title="CoverFlow API",
+    description="מנוע AI לניתוח פוליסות ומיון תביעות",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/health")
+def health_check() -> dict[str, str]:
+    return {"status": "ok", "service": "coverflow-backend"}
+
+
+@app.post("/api/policies/seed-demo", response_model=PolicyRecord)
+def api_seed_demo_policy() -> PolicyRecord:
+    return seed_demo_policy()
+
+
+@app.post("/api/policies/upload", response_model=PolicyRecord)
+async def upload_policy(file: UploadFile = File(...)) -> PolicyRecord:
+    filename = file.filename or "policy.pdf"
+    if not filename.lower().endswith(".pdf"):
+        raise HTTPException(
+            status_code=400,
+            detail="ניתן להעלות קבצים בפורמט PDF בלבד (.pdf).",
+        )
+
+    started = time.perf_counter()
+    file_bytes = await file.read()
+    try:
+        raw_text, page_count = extract_pdf_pages(file_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    identity = extract_policy_identity(raw_text)
+    record = _insert_policy(filename, page_count, raw_text, identity)
+    latency_ms = int((time.perf_counter() - started) * 1000)
+
+    _log_audit(
+        endpoint="/api/policies/upload",
+        policy_id=record.id,
+        latency_ms=latency_ms,
+        confidence_score=1.0,
+        decision_summary=f"קליטת פוליסה {record.policy_number} ({page_count} עמודים)",
+    )
+    return record
+
+
+@app.get("/api/policies", response_model=list[PolicyRecord])
+def list_policies() -> list[PolicyRecord]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, filename, page_count, identity_json
+            FROM policies
+            ORDER BY id DESC;
+            """
+        ).fetchall()
+
+    results: list[PolicyRecord] = []
+    for row in rows:
+        identity = PolicyIdentity.model_validate_json(row["identity_json"])
+        results.append(
+            PolicyRecord(
+                id=row["id"],
+                filename=row["filename"],
+                page_count=row["page_count"],
+                **identity.model_dump(),
+            )
+        )
+    return results
+
+
+@app.post("/api/policies/{policy_id}/ask", response_model=CoverageAnswer)
+def ask_coverage_question(
+    policy_id: int, payload: CoverageQuestionRequest
+) -> CoverageAnswer:
+    started = time.perf_counter()
+    policy_record, raw_text = _get_policy_or_404(policy_id)
+
+    financials = evaluate_deterministic_rules(
+        policy=policy_record,
+        incident_date=payload.incident_date,
+        driver_age=payload.driver_age,
+        estimated_damage_ils=payload.estimated_damage_ils,
+    )
+    analysis = answer_coverage_question(raw_text, payload.question)
+    latency_ms = int((time.perf_counter() - started) * 1000)
+
+    summary = (
+        f"Hard-Stop: {financials.hard_stop_reason}"
+        if financials.hard_stop_reason
+        else f"מכוסה={analysis.is_covered_by_text}, תשלום משוער={financials.estimated_insurer_payout_ils:,.0f} ₪"
+    )
+    _log_audit(
+        endpoint="/api/policies/{policy_id}/ask",
+        policy_id=policy_id,
+        latency_ms=latency_ms,
+        confidence_score=analysis.confidence_score,
+        decision_summary=summary,
+    )
+
+    return CoverageAnswer(
+        policy_id=policy_id,
+        analysis=analysis,
+        financials=financials,
+        latency_ms=latency_ms,
+    )
+
+
+@app.post("/api/claims/triage", response_model=ClaimTriageResult)
+def triage_claim(payload: ClaimTriageRequest) -> ClaimTriageResult:
+    started = time.perf_counter()
+    policy_record, raw_text = _get_policy_or_404(payload.policy_id)
+
+    financials = evaluate_deterministic_rules(
+        policy=policy_record,
+        incident_date=payload.incident_date,
+        driver_age=payload.driver_age,
+        estimated_damage_ils=payload.estimated_damage_ils,
+    )
+    classification = classify_claim_triage(raw_text, payload)
+
+    final_decision = (
+        TriageDecision.REJECTED_HARD_STOP
+        if financials.hard_stop_reason is not None
+        else classification.recommended_decision
+    )
+    latency_ms = int((time.perf_counter() - started) * 1000)
+
+    _log_audit(
+        endpoint="/api/claims/triage",
+        policy_id=payload.policy_id,
+        latency_ms=latency_ms,
+        confidence_score=classification.confidence_score,
+        decision_summary=f"final_decision={final_decision.value}",
+    )
+
+    return ClaimTriageResult(
+        policy_id=payload.policy_id,
+        final_decision=final_decision,
+        classification=classification,
+        financials=financials,
+        latency_ms=latency_ms,
+    )
+
+
+@app.get("/api/audit-logs")
+def get_audit_logs() -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, endpoint, policy_id, latency_ms, confidence_score, decision_summary, created_at
+            FROM audit_logs
+            ORDER BY id DESC
+            LIMIT 50;
+            """
+        ).fetchall()
+    return [dict(row) for row in rows]
+
