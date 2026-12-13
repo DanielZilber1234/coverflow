@@ -319,9 +319,12 @@ async def _extract_policy_preview(file: UploadFile) -> PolicyPreviewResponse:
         raise HTTPException(status_code=422, detail="הקובץ שהועלה ריק.")
 
     if matched_image_ext is not None:
-        raw_text = await extract_text_with_vision(
-            file_bytes, image_mime_map[matched_image_ext]
-        )
+        try:
+            raw_text = await extract_text_with_vision(
+                file_bytes, image_mime_map[matched_image_ext]
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         page_count = 1
     else:
         try:
@@ -331,7 +334,10 @@ async def _extract_policy_preview(file: UploadFile) -> PolicyPreviewResponse:
 
         page_count = pdf_info["page_count"]
         if pdf_info["needs_vision_ocr"]:
-            raw_text = await extract_text_with_vision(file_bytes, "application/pdf")
+            try:
+                raw_text = await extract_text_with_vision(file_bytes, "application/pdf")
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
         else:
             raw_text = pdf_info["text"]
 

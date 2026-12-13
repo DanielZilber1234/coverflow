@@ -1,6 +1,6 @@
 # CoverFlow — AI Policy Intelligence & Claims Triage
 
-**CoverFlow** is an end-to-end Insurtech web application for Israeli insurance policies. It combines **Gemini Structured Outputs** for unstructured Hebrew PDF comprehension and claims classification with a **deterministic financial & eligibility rules engine** that enforces hard-stops and exact ILS payout arithmetic.
+**CoverFlow** is an end-to-end Insurtech web application for Israeli insurance policies. It combines **Multi-Provider Structured Outputs (OpenAI GPT-4o-mini + Gemini 2.5 Flash + Offline Fallback)** for unstructured Hebrew PDF comprehension and claims classification with a **deterministic financial & eligibility rules engine** that enforces hard-stops and exact ILS payout arithmetic.
 
 ---
 
@@ -20,7 +20,7 @@ CoverFlow solves this by strictly separating **probabilistic AI reasoning** from
 flowchart LR
     UI["React + TypeScript RTL UI\n(Hebrew / Tailwind)"] --> API["FastAPI Backend\n(main.py)"]
     API --> PDF["PDF Page Extractor\n(pypdf -> [עמוד X])"]
-    API --> LLM["Probabilistic LLM Layer\n(llm_service.py / Gemini 2.5 Flash\n+ Offline Fallback)"]
+    API --> LLM["Probabilistic Multi-Provider LLM\n(OpenAI GPT-4o-mini / Gemini 2.5 Flash\n+ Offline Fallback)"]
     API --> CALC["Deterministic Engine\n(calculator.py)"]
     CALC -->|"Date / Young Driver < 24\nHard-Stop Override"| OVERRIDE{"Hard-Stop?"}
     LLM -->|"Structured Pydantic Outputs\n& Grounded Citations"| OVERRIDE
@@ -119,12 +119,12 @@ Open http://localhost:5173 in your browser.
 
 ---
 
-## Connecting a Live Gemini API Key (Optional)
-By default, CoverFlow runs in offline fallback mode if no key is provided. To enable live **Gemini 2.5 Flash** Structured Outputs:
+## Connecting a Live AI Provider (OpenAI or Gemini)
+By default, CoverFlow runs in offline fallback mode if no API key is configured. Provider priority: **OpenAI (`gpt-4o-mini`)** -> **Gemini (`gemini-2.5-flash`)** -> **Offline Fallback**.
 1. Copy `backend/.env.example` to `backend/.env`.
-2. Set your key:
+2. Set either `OPENAI_API_KEY` or `GEMINI_API_KEY`:
    ```env
-   GEMINI_API_KEY=your_actual_gemini_api_key
+   OPENAI_API_KEY=sk-your_actual_openai_api_key
    DATABASE_PATH=./coverflow.db
    ```
 3. Restart the backend (or run `docker-compose up --build`).

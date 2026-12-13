@@ -5,11 +5,21 @@ import re
 from typing import Optional
 
 from google import genai
+from openai import OpenAI
 
 EMBEDDING_MODEL = "gemini-embedding-001"
+OPENAI_EMBEDDING_MODEL = "text-embedding-3-small"
 _PLACEHOLDER_KEY = "your_gemini_api_key_here"
+_OPENAI_PLACEHOLDER = "your_openai_api_key_here"
 _PAGE_HEADER_RE = re.compile(r"(?:---\s*)?\[עמוד\s+(\d+)\](?:\s*---)?")
 _TOKEN_RE = re.compile(r"[\w\u0590-\u05FF]+")
+
+
+def _get_openai_embedding_client() -> Optional[OpenAI]:
+    api_key = (os.getenv("OPENAI_API_KEY") or "").strip()
+    if not api_key or api_key == _OPENAI_PLACEHOLDER:
+        return None
+    return OpenAI(api_key=api_key)
 
 
 def _get_embedding_client() -> Optional[genai.Client]:
@@ -68,9 +78,17 @@ def _tokenize(text: str) -> list[str]:
 
 
 def embed_texts(texts: list[str]) -> list[list[float]]:
-    """Embed texts via gemini-embedding-001 or deterministic Bag-of-Words offline vectors."""
+    """Embed texts via OpenAI text-embedding-3-small, Gemini, or offline TF vectors."""
     if not texts:
         return []
+
+    openai_client = _get_openai_embedding_client()
+    if openai_client is not None:
+        resp = openai_client.embeddings.create(
+            model=OPENAI_EMBEDDING_MODEL,
+            input=texts,
+        )
+        return [list(item.embedding) for item in resp.data]
 
     client = _get_embedding_client()
     if client is not None:
