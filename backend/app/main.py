@@ -444,7 +444,9 @@ async def ask_coverage_question(
         driver_age=payload.driver_age,
         estimated_damage_ils=payload.estimated_damage_ils,
     )
-    analysis = await answer_coverage_question(raw_text, payload.question)
+    analysis = await answer_coverage_question(
+        raw_text, payload.question, policy_identity=policy_record
+    )
     usage = get_last_usage_metrics()
     latency_ms = int((time.perf_counter() - started) * 1000)
 

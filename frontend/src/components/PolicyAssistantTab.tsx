@@ -768,7 +768,10 @@ export function PolicyAssistantTab({
                 פירוט שלבי החישוב
               </h4>
               <ul className="space-y-1.5 text-xs text-slate-700">
-                {answer.financials.calculation_notes.map((note, idx) => (
+                {(answer.financials.calculation_steps?.length
+                  ? answer.financials.calculation_steps
+                  : answer.financials.calculation_notes
+                ).map((note, idx) => (
                   <li
                     key={idx}
                     className="rounded-lg bg-slate-50 px-3 py-2 font-medium"

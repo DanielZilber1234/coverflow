@@ -63,6 +63,9 @@ class CoverageQuestionRequest(BaseModel):
 
 
 class LLMCoverageAnalysis(BaseModel):
+    reasoning_steps: str = Field(
+        default="", description="ניתוח צעד-אחר-צעד של הסעיפים והחריגים לפני ההכרעה"
+    )
     is_covered_by_text: bool = Field(description="האם האירוע מכוסה לפי נוסח הפוליסה")
     plain_hebrew_explanation: str = Field(description="הסבר ברור ותמציתי בעברית למבוטח")
     cited_clauses: list[str] = Field(description="ציטוטים מדויקים ומספרי עמודים מהפוליסה")
@@ -77,6 +80,7 @@ class DeterministicFinancialBreakdown(BaseModel):
     calculated_deductible_ils: float
     estimated_insurer_payout_ils: float
     calculation_notes: list[str]
+    calculation_steps: list[str] = Field(default_factory=list)
     missing_context_warnings: list[str] = Field(default_factory=list)
 
 

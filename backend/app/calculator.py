@@ -38,6 +38,7 @@ def evaluate_deterministic_rules(
             calculated_deductible_ils=0.0,
             estimated_insurer_payout_ils=0.0,
             calculation_notes=notes,
+            calculation_steps=notes,
             missing_context_warnings=missing_warnings,
         )
 
@@ -60,6 +61,7 @@ def evaluate_deterministic_rules(
                 calculated_deductible_ils=0.0,
                 estimated_insurer_payout_ils=0.0,
                 calculation_notes=notes,
+                calculation_steps=notes,
                 missing_context_warnings=missing_warnings,
             )
         notes.append(
@@ -88,6 +90,7 @@ def evaluate_deterministic_rules(
                 calculated_deductible_ils=0.0,
                 estimated_insurer_payout_ils=0.0,
                 calculation_notes=notes,
+                calculation_steps=notes,
                 missing_context_warnings=missing_warnings,
             )
         deductible += policy.young_driver_extra_deductible_ils
@@ -105,6 +108,7 @@ def evaluate_deterministic_rules(
             calculated_deductible_ils=deductible,
             estimated_insurer_payout_ils=0.0,
             calculation_notes=notes,
+            calculation_steps=notes,
             missing_context_warnings=missing_warnings,
         )
 
@@ -131,5 +135,6 @@ def evaluate_deterministic_rules(
         calculated_deductible_ils=effective_deductible,
         estimated_insurer_payout_ils=capped_payout,
         calculation_notes=notes,
+        calculation_steps=notes,
         missing_context_warnings=missing_warnings,
     )

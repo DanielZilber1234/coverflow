@@ -67,7 +67,7 @@ async def run_evaluation(
 
         # 3. LLM & Citation Accuracy
         analysis = await answer_coverage_question(
-            case["policy_text"], case["question"]
+            case["policy_text"], case["question"], policy_identity=policy
         )
         citation_verified = any(
             vc.get("page_found") and vc.get("text_verified")
