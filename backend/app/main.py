@@ -266,6 +266,12 @@ async def cross_analyze_policies(
         analyzed_records.append(record)
         policies_data.append({"record": record, "raw_text": raw_text})
 
+    if len({rec.policy_number for rec in analyzed_records}) < 2:
+        raise HTTPException(
+            status_code=400,
+            detail="יש לבחור שתי פוליסות שונות להשוואה.",
+        )
+
     analysis = await analyze_cross_policies(policies_data)
     usage = get_last_usage_metrics()
     total_savings = round(
