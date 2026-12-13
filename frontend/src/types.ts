@@ -1,0 +1,96 @@
+export type PolicyType = "car" | "apartment" | "health" | "other";
+
+export type TriageDecision =
+  | "approved_for_processing"
+  | "missing_documents"
+  | "rejected_hard_stop"
+  | "manual_underwriter_review";
+
+export interface PolicyIdentity {
+  policy_number: string;
+  insurer_name: string;
+  policy_type: PolicyType;
+  insured_name: string;
+  start_date: string;
+  expiration_date: string;
+  base_deductible_ils: number;
+  young_driver_covered: boolean;
+  young_driver_extra_deductible_ils: number;
+  max_coverage_limit_ils: number;
+  key_coverages: string[];
+  key_exclusions: string[];
+}
+
+export interface PolicyRecord extends PolicyIdentity {
+  id: number;
+  filename: string;
+  page_count: number;
+}
+
+export interface CoverageQuestionRequest {
+  question: string;
+  driver_age?: number | null;
+  estimated_damage_ils?: number | null;
+  incident_date?: string | null;
+}
+
+export interface LLMCoverageAnalysis {
+  is_covered_by_text: boolean;
+  plain_hebrew_explanation: string;
+  cited_clauses: string[];
+  conditions_or_caveats: string[];
+  confidence_score: number;
+}
+
+export interface DeterministicFinancialBreakdown {
+  is_policy_active_on_date: boolean;
+  hard_stop_reason?: string | null;
+  calculated_deductible_ils: number;
+  estimated_insurer_payout_ils: number;
+  calculation_notes: string[];
+}
+
+export interface CoverageAnswer {
+  policy_id: number;
+  analysis: LLMCoverageAnalysis;
+  financials: DeterministicFinancialBreakdown;
+  latency_ms: number;
+}
+
+export interface ClaimTriageRequest {
+  policy_id: number;
+  incident_date: string;
+  incident_description: string;
+  driver_age?: number | null;
+  estimated_damage_ils: number;
+  attached_documents: string[];
+}
+
+export interface LLMClaimClassification {
+  claim_category: string;
+  recommended_decision: TriageDecision;
+  missing_documents: string[];
+  ops_internal_summary: string;
+  customer_draft_reply: string;
+  cited_policy_sections: string[];
+  confidence_score: number;
+}
+
+export interface ClaimTriageResult {
+  policy_id: number;
+  final_decision: TriageDecision;
+  classification: LLMClaimClassification;
+  financials: DeterministicFinancialBreakdown;
+  latency_ms: number;
+}
+
+export interface AuditLogEntry {
+  id: number;
+  endpoint: string;
+  policy_id: number | null;
+  latency_ms: number;
+  confidence_score: number | null;
+  decision_summary: string | null;
+  created_at: string;
+}
+

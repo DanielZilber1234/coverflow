@@ -30,6 +30,6 @@ The system ingests Israeli insurance policy PDFs, extracts structured coverage r
 - [x] Commit 3: Deterministic financial & eligibility engine (`calculator.py`) + unit tests
 - [x] Commit 4: SQLite persistence (`database.py`) & PDF page extractor (`pdf_service.py`)
 - [x] Commit 5: Gemini Structured Outputs service (`llm_service.py`) with offline fallback
-- [ ] Commit 6: FastAPI endpoints (`main.py`) + end-to-end API tests
+- [x] Commit 6: FastAPI endpoints (`main.py`) + end-to-end API tests
 - [ ] Commit 7: React + TypeScript RTL frontend (`frontend/`)
 - [ ] Commit 8: Docker Compose & interview-ready `README.md`
