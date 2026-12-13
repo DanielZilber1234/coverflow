@@ -4,6 +4,7 @@ import type {
   ClaimTriageResult,
   CoverageAnswer,
   CoverageQuestionRequest,
+  CrossPolicyAnalysisResult,
   PolicyPreviewResponse,
   PolicyRecord,
 } from "./types";
@@ -95,6 +96,24 @@ export async function triageClaim(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+  });
+  return handleResponse(res);
+}
+
+export async function seedSecondDemoPolicy(): Promise<PolicyRecord> {
+  const res = await fetch(`${API_BASE}/api/policies/seed-second-demo`, {
+    method: "POST",
+  });
+  return handleResponse(res);
+}
+
+export async function crossAnalyzePolicies(
+  policyIds: number[]
+): Promise<CrossPolicyAnalysisResult> {
+  const res = await fetch(`${API_BASE}/api/policies/cross-analyze`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ policy_ids: policyIds }),
   });
   return handleResponse(res);
 }

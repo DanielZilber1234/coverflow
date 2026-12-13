@@ -113,3 +113,38 @@ class ClaimTriageResult(BaseModel):
     financials: DeterministicFinancialBreakdown
     latency_ms: int
 
+
+class CrossPolicyAnalysisRequest(BaseModel):
+    policy_ids: list[int] = Field(min_length=2, description="מזהי הפוליסות להשוואה")
+
+
+class PolicyOverlapItem(BaseModel):
+    area: str = Field(description="תחום הכיסוי החופף, למשל: שמשות וגרירה, כיסוי אמבולטורי")
+    overlapping_policy_numbers: list[str]
+    explanation: str
+    estimated_annual_savings_ils: float = Field(ge=0)
+
+
+class CoverageGapItem(BaseModel):
+    area: str = Field(description="תחום שבו חסר כיסוי בתיק הביטוחי")
+    severity: str = Field(description="רמת חומרה: high, medium או low")
+    explanation: str
+    recommendation: str
+
+
+class LLMCrossPolicyAnalysis(BaseModel):
+    overlaps: list[PolicyOverlapItem]
+    coverage_gaps: list[CoverageGapItem]
+    executive_summary_hebrew: str
+    confidence_score: float = Field(ge=0.0, le=1.0)
+
+
+class CrossPolicyAnalysisResult(BaseModel):
+    analyzed_policies: list[PolicyRecord]
+    overlaps: list[PolicyOverlapItem]
+    coverage_gaps: list[CoverageGapItem]
+    executive_summary_hebrew: str
+    total_estimated_annual_savings_ils: float
+    confidence_score: float
+    latency_ms: int
+

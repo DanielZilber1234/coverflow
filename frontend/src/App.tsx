@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, ClipboardList, FileSearch, Shield } from "lucide-react";
+import { Activity, ClipboardList, FileSearch, Layers, Shield } from "lucide-react";
 import { checkHealth, fetchPolicies } from "./api";
 import { AuditLogsTab } from "./components/AuditLogsTab";
 import { ClaimsTriageTab } from "./components/ClaimsTriageTab";
 import { PolicyAssistantTab } from "./components/PolicyAssistantTab";
+import { PortfolioAnalyzerTab } from "./components/PortfolioAnalyzerTab";
 import type { PolicyRecord } from "./types";
 
-type ActiveTab = "assistant" | "triage" | "audit";
+type ActiveTab = "assistant" | "triage" | "portfolio" | "audit";
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("assistant");
@@ -110,6 +111,19 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => setActiveTab("portfolio")}
+            className={`inline-flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-semibold transition ${
+              activeTab === "portfolio"
+                ? "border-indigo-600 text-indigo-700"
+                : "border-transparent text-slate-500 hover:text-slate-800"
+            }`}
+          >
+            <Layers className="h-4 w-4" />
+            ניתוח תיק וכפילויות
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab("audit")}
             className={`inline-flex items-center gap-2 border-b-2 px-4 py-3 text-sm font-semibold transition ${
               activeTab === "audit"
@@ -138,6 +152,12 @@ export default function App() {
             policies={policies}
             selectedPolicyId={selectedPolicyId}
             onSelectPolicy={setSelectedPolicyId}
+          />
+        )}
+        {activeTab === "portfolio" && (
+          <PortfolioAnalyzerTab
+            policies={policies}
+            onPoliciesUpdated={loadPolicies}
           />
         )}
         {activeTab === "audit" && <AuditLogsTab />}

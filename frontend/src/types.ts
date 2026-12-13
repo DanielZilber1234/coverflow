@@ -111,3 +111,27 @@ export interface AuditLogEntry {
   created_at: string;
 }
 
+export interface PolicyOverlapItem {
+  area: string;
+  overlapping_policy_numbers: string[];
+  explanation: string;
+  estimated_annual_savings_ils: number;
+}
+
+export interface CoverageGapItem {
+  area: string;
+  severity: string;
+  explanation: string;
+  recommendation: string;
+}
+
+export interface CrossPolicyAnalysisResult {
+  analyzed_policies: PolicyRecord[];
+  overlaps: PolicyOverlapItem[];
+  coverage_gaps: CoverageGapItem[];
+  executive_summary_hebrew: string;
+  total_estimated_annual_savings_ils: number;
+  confidence_score: number;
+  latency_ms: number;
+}
+
