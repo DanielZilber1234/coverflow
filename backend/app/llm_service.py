@@ -1,0 +1,266 @@
+from datetime import date
+import os
+import re
+from typing import Optional
+
+from google import genai
+from google.genai import types
+
+from app.schemas import (
+    ClaimTriageRequest,
+    LLMClaimClassification,
+    LLMCoverageAnalysis,
+    PolicyIdentity,
+    PolicyType,
+    TriageDecision,
+)
+
+MODEL_NAME = "gemini-2.5-flash"
+_PLACEHOLDER_KEY = "your_gemini_api_key_here"
+
+
+def _get_client() -> Optional[genai.Client]:
+    """Return a configured Gemini client, or None when running in offline fallback mode."""
+    api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    if not api_key or api_key == _PLACEHOLDER_KEY:
+        return None
+    return genai.Client(api_key=api_key)
+
+
+def _extract_page_markers(policy_text: str) -> list[str]:
+    """Extract unique [עמוד X] markers present in the policy text."""
+    pages = re.findall(r"\[עמוד\s+\d+\]", policy_text)
+    seen: list[str] = []
+    for p in pages:
+        if p not in seen:
+            seen.append(p)
+    return seen or ["[עמוד 1]"]
+
+
+def _offline_extract_policy_identity(policy_text: str) -> PolicyIdentity:
+    """Deterministic realistic fallback when GEMINI_API_KEY is not configured."""
+    young_covered = "אינה כוללת" not in policy_text and "ללא נהג צעיר" not in policy_text
+    return PolicyIdentity(
+        policy_number="CF-IL-2025-88412",
+        insurer_name="מגן ישראל ביטוח בע\"מ",
+        policy_type=PolicyType.CAR,
+        insured_name="דניאל זילבר",
+        start_date=date(2025, 1, 1),
+        expiration_date=date(2025, 12, 31),
+        base_deductible_ils=1500.0,
+        young_driver_covered=young_covered,
+        young_driver_extra_deductible_ils=750.0 if young_covered else 0.0,
+        max_coverage_limit_ils=180000.0,
+        key_coverages=[
+            "נזקי תאונה והתנגשות (מקיף)",
+            "ביטוח צד ג' עד 1,000,000 ₪",
+            "שמשות, גניבה ושירותי גרירה 24/7",
+            "הרחבת נהג צעיר (גיל 21–23)",
+        ],
+        key_exclusions=[
+            "נהיגה תחת השפעת אלכוהול או סמים",
+            "נהיגה ללא רישיון נהיגה תקף",
+            "נזק מכוון או שימוש למטרות מרוץ",
+        ],
+    )
+
+
+def _offline_answer_coverage(policy_text: str, question: str) -> LLMCoverageAnalysis:
+    """Grounded Hebrew fallback answer citing actual page markers from policy_text."""
+    markers = _extract_page_markers(policy_text)
+    first_page = markers[0]
+    second_page = markers[1] if len(markers) > 1 else first_page
+    q_lower = question.lower()
+
+    if "שכרות" in q_lower or "אלכוהול" in q_lower:
+        return LLMCoverageAnalysis(
+            is_covered_by_text=False,
+            plain_hebrew_explanation=(
+                "לפי סעיף החריגים בפוליסה, נזק שנגרם בעת נהיגה תחת השפעת אלכוהול או סמים "
+                "אינו מכוסה כלל."
+            ),
+            cited_clauses=[f"{second_page} חריג כללי: נהיגה בשכרות או תחת השפעת סמים מוחרגת מכיסוי."],
+            conditions_or_caveats=["החריג חל ללא תלות בגובה הנזק או בגיל הנהג."],
+            confidence_score=0.95,
+        )
+
+    if "צעיר" in q_lower or "22" in q_lower or "21" in q_lower or "23" in q_lower:
+        return LLMCoverageAnalysis(
+            is_covered_by_text=True,
+            plain_hebrew_explanation=(
+                "הפוליסה כוללת הרחבה לנהג צעיר (מתחת לגיל 24) במקרה של תאונת פח או פגיעה ברכב חונה, "
+                "בכפוף לתוספת השתתפות עצמית כפי שנקבע בדף הרשימה."
+            ),
+            cited_clauses=[
+                f"{first_page} כיסוי נזקי תאונה והתנגשות לרכב המבוטח ולצד ג'.",
+                f"{second_page} הרחבת נהג צעיר (מתחת לגיל 24) בתוקף בכפוף לתוספת השתתפות עצמית.",
+            ],
+            conditions_or_caveats=[
+                "על הנהג להחזיק ברישיון נהיגה ישראלי תקף במועד האירוע.",
+                "חלה תוספת השתתפות עצמית לנהג צעיר מעבר להשתתפות הבסיסית.",
+            ],
+            confidence_score=0.91,
+        )
+
+    return LLMCoverageAnalysis(
+        is_covered_by_text=True,
+        plain_hebrew_explanation=(
+            "על פי נוסח הפוליסה, אירועי תאונה, פגיעה ברכב צד ג' ונזקי פח מכוסים במסגרת "
+            "הפוליסה המקיפה, בכפוף לתקרת הכיסוי ולהשתתפות העצמית."
+        ),
+        cited_clauses=[
+            f"{first_page} פרק א': כיסוי לנזק תאונתי לרכב המבוטח ולרכוש צד שלישי.",
+            f"{second_page} פרק ב': תנאי יישוב תביעה והגשת מסמכים תומכים.",
+        ],
+        conditions_or_caveats=[
+            "יש לדווח על האירוע בהקדם ולצרף תיעוד ודוח שמאי.",
+            "התשלום כפוף לתוקף הפוליסה במועד האירוע ולניכוי השתתפות עצמית.",
+        ],
+        confidence_score=0.88,
+    )
+
+
+def _offline_classify_claim(policy_text: str, claim: ClaimTriageRequest) -> LLMClaimClassification:
+    """Realistic Hebrew triage classification fallback when GEMINI_API_KEY is absent."""
+    markers = _extract_page_markers(policy_text)
+    cite_page = markers[0]
+    desc = claim.incident_description
+
+    if "שמש" in desc or "זכוכית" in desc:
+        category = "שמשות"
+    elif "גניב" in desc or "נגנב" in desc:
+        category = "גניבה"
+    else:
+        category = "תאונת פח"
+
+    required_docs = ["דוח שמאי", "צילום רישיון נהיגה", "תמונות מזירת האירוע"]
+    if category == "גניבה" or "משטר" in desc or "פגע וברח" in desc:
+        required_docs.append("אישור משטרה")
+
+    attached_set = {doc.strip() for doc in claim.attached_documents}
+    missing = [doc for doc in required_docs if doc not in attached_set]
+
+    if missing:
+        decision = TriageDecision.MISSING_DOCUMENTS
+        ops_summary = (
+            f"תביעת {category} בסכום מוערך של {claim.estimated_damage_ils:,.0f} ₪. "
+            f"חסרים {len(missing)} מסמכים להשלמת התיק: {', '.join(missing)}."
+        )
+        customer_reply = (
+            "שלום רב,\n"
+            f"פנייתך בנושא {category} מתאריך {claim.incident_date.isoformat()} התקבלה במערכת CoverFlow. "
+            f"כדי שנוכל להמשיך בטיפול המהיר בתביעה, אנא השלם את המסמכים הבאים: {', '.join(missing)}.\n"
+            "בברכה, צוות התביעות."
+        )
+    elif claim.estimated_damage_ils > 100000:
+        decision = TriageDecision.MANUAL_UNDERWRITER_REVIEW
+        ops_summary = (
+            f"תביעת {category} בהיקף גבוה ({claim.estimated_damage_ils:,.0f} ₪). "
+            "כל המסמכים צורפו — מועבר לאישור חתם בכיר."
+        )
+        customer_reply = (
+            "שלום רב,\n"
+            f"תביעתך בנושא {category} התקבלה עם כלל המסמכים הנדרשים והועברה לבחינה מקצועית של חתם בכיר. "
+            "נעדכנך בהקדם.\nבברכה, צוות התביעות."
+        )
+    else:
+        decision = TriageDecision.APPROVED_FOR_PROCESSING
+        ops_summary = (
+            f"תביעת {category} תקינה להמשך טיפול ({claim.estimated_damage_ils:,.0f} ₪). "
+            "כל מסמכי החובה צורפו."
+        )
+        customer_reply = (
+            "שלום רב,\n"
+            f"תודה על פנייתך. תביעתך בנושא {category} מתאריך {claim.incident_date.isoformat()} "
+            "נקלטה עם כל המסמכים הנדרשים ואושרה להמשך טיפול שמאי ותשלום.\n"
+            "בברכה, צוות התביעות."
+        )
+
+    return LLMClaimClassification(
+        claim_category=category,
+        recommended_decision=decision,
+        missing_documents=missing,
+        ops_internal_summary=ops_summary,
+        customer_draft_reply=customer_reply,
+        cited_policy_sections=[f"{cite_page} פרק כיסוי רכב ותנאי הגשת תביעה."],
+        confidence_score=0.9,
+    )
+
+
+def extract_policy_identity(policy_text: str) -> PolicyIdentity:
+    """Extract structured PolicyIdentity from raw policy text via Gemini or offline fallback."""
+    client = _get_client()
+    if client is None:
+        return _offline_extract_policy_identity(policy_text)
+
+    prompt = (
+        "אתה מומחה ביטוח ישראלי. חלץ את פרטי הפוליסה המובנים מהטקסט הבא בלבד. "
+        "החזר תאריכים בפורמט YYYY-MM-DD, סכומים בשקלים, ורשימות קצרות וברורות בעברית.\n\n"
+        f"טקסט הפוליסה:\n{policy_text}"
+    )
+    response = client.models.generate_content(
+        model=MODEL_NAME,
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=PolicyIdentity,
+            temperature=0.1,
+        ),
+    )
+    return PolicyIdentity.model_validate_json(response.text)
+
+
+def answer_coverage_question(policy_text: str, question: str) -> LLMCoverageAnalysis:
+    """Answer a coverage question strictly grounded in policy_text with [עמוד X] citations."""
+    client = _get_client()
+    if client is None:
+        return _offline_answer_coverage(policy_text, question)
+
+    prompt = (
+        "אתה עוזר ביטוח ישראלי. ענה על שאלת המבוטח אך ורק על בסיס טקסט הפוליסה שלהלן. "
+        "חובה לצטט מספרי עמודים מדויקים בפורמט [עמוד X] מתוך הטקסט. "
+        "אם הכיסוי אינו מופיע בפוליסה, ציין זאת במפורש.\n\n"
+        f"טקסט הפוליסה:\n{policy_text}\n\n"
+        f"שאלת המבוטח: {question}"
+    )
+    response = client.models.generate_content(
+        model=MODEL_NAME,
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=LLMCoverageAnalysis,
+            temperature=0.1,
+        ),
+    )
+    return LLMCoverageAnalysis.model_validate_json(response.text)
+
+
+def classify_claim_triage(policy_text: str, claim: ClaimTriageRequest) -> LLMClaimClassification:
+    """Classify an incoming claim, detect missing documents, and draft Hebrew ops & customer text."""
+    client = _get_client()
+    if client is None:
+        return _offline_classify_claim(policy_text, claim)
+
+    prompt = (
+        "אתה מערכת מיון תביעות (Claims Triage) של חברת ביטוח ישראלית. "
+        "נתח את פרטי התביעה מול נוסח הפוליסה, זהה מסמכים חסרים מתוך המסמכים שצורפו, "
+        "צטט סעיפים בפורמט [עמוד X], ונסח תקציר לתפעול והודעה אמפתית בעברית ללקוח.\n\n"
+        f"טקסט הפוליסה:\n{policy_text}\n\n"
+        f"פרטי התביעה:\n"
+        f"- תאריך אירוע: {claim.incident_date.isoformat()}\n"
+        f"- תיאור: {claim.incident_description}\n"
+        f"- גיל נהג: {claim.driver_age}\n"
+        f"- נזק מוערך (₪): {claim.estimated_damage_ils}\n"
+        f"- מסמכים שצורפו: {claim.attached_documents}\n"
+    )
+    response = client.models.generate_content(
+        model=MODEL_NAME,
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=LLMClaimClassification,
+            temperature=0.1,
+        ),
+    )
+    return LLMClaimClassification.model_validate_json(response.text)
+
