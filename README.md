@@ -74,7 +74,7 @@ npm run dev
 ```
 Open http://localhost:5173 in your browser (API docs at http://localhost:8000/docs).
 
-### 2. Automated Tests (32 Tests) & Evaluation Suite
+### 2. Automated Tests (39 Tests) & Evaluation Suite
 Tests run deterministically in isolated offline mode via `backend/tests/conftest.py`:
 ```bash
 cd backend

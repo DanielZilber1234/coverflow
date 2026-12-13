@@ -2,6 +2,7 @@ import base64
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date
+import logging
 import os
 import re
 from typing import Optional
@@ -29,6 +30,7 @@ MODEL_NAME = "gemini-2.5-flash"
 OPENAI_MODEL = "gpt-4o-mini"
 _GEMINI_PLACEHOLDER = "your_gemini_api_key_here"
 _OPENAI_PLACEHOLDER = "your_openai_api_key_here"
+logger = logging.getLogger(__name__)
 
 
 class _LLMCoverageSchema(BaseModel):
@@ -193,6 +195,21 @@ def _offline_answer_coverage(context_text: str, question: str) -> LLMCoverageAna
             ),
             cited_clauses=[f"{second_page} חריג כללי: נהיגה בשכרות או תחת השפעת סמים מוחרגת מכיסוי."],
             conditions_or_caveats=["החריג חל ללא תלות בגובה הנזק או בגיל הנהג."],
+            confidence_score=0.95,
+        )
+
+    out_of_scope_terms = ("שיניים", "מזג אוויר", "טיסה", "קריפטו", "יאכטה")
+    if any(term in q_lower for term in out_of_scope_terms) and not any(
+        term in context_text.lower() for term in out_of_scope_terms
+    ):
+        return LLMCoverageAnalysis(
+            reasoning_steps="שלב 1: בדיקת התאמה לנושא הפוליסה. שלב 2: הנושא המבוקש אינו מופיע בפוליסה כלל.",
+            is_covered_by_text=False,
+            plain_hebrew_explanation=(
+                "הנושא המבוקש אינו מופיע ואינו מכוסה במסגרת פוליסה זו."
+            ),
+            cited_clauses=[],
+            conditions_or_caveats=["לא נמצאו סעיפים בפוליסה המתייחסים לתחום זה."],
             confidence_score=0.95,
         )
 
@@ -427,31 +444,37 @@ async def extract_policy_identity(policy_text: str) -> PolicyIdentity:
 
     openai_client = _get_openai_client()
     if openai_client is not None:
-        completion = await openai_client.beta.chat.completions.parse(
-            model=OPENAI_MODEL,
-            messages=[
-                {"role": "system", "content": "אתה מומחה ביטוח ישראלי המחלץ נתוני פוליסה מובנים."},
-                {"role": "user", "content": prompt},
-            ],
-            response_format=PolicyIdentity,
-            temperature=0.1,
-        )
-        _record_openai_usage(completion)
-        return completion.choices[0].message.parsed
+        try:
+            completion = await openai_client.beta.chat.completions.parse(
+                model=OPENAI_MODEL,
+                messages=[
+                    {"role": "system", "content": "אתה מומחה ביטוח ישראלי המחלץ נתוני פוליסה מובנים."},
+                    {"role": "user", "content": prompt},
+                ],
+                response_format=PolicyIdentity,
+                temperature=0.1,
+            )
+            _record_openai_usage(completion)
+            return completion.choices[0].message.parsed
+        except Exception as exc:
+            logger.warning("OpenAI extract_policy_identity failed, falling back: %s", exc)
 
     gemini_client = _get_client()
     if gemini_client is not None:
-        response = await gemini_client.aio.models.generate_content(
-            model=MODEL_NAME,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=PolicyIdentity,
-                temperature=0.1,
-            ),
-        )
-        _record_gemini_usage(response)
-        return PolicyIdentity.model_validate_json(response.text)
+        try:
+            response = await gemini_client.aio.models.generate_content(
+                model=MODEL_NAME,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=PolicyIdentity,
+                    temperature=0.1,
+                ),
+            )
+            _record_gemini_usage(response)
+            return PolicyIdentity.model_validate_json(response.text)
+        except Exception as exc:
+            logger.warning("Gemini extract_policy_identity failed, falling back: %s", exc)
 
     identity = _offline_extract_policy_identity(policy_text)
     _record_offline_usage(policy_text, identity.model_dump_json())
@@ -491,45 +514,54 @@ async def answer_coverage_question(
         f"שאלת המבוטח: {question}"
     )
 
+    analysis: Optional[LLMCoverageAnalysis] = None
     openai_client = _get_openai_client()
     if openai_client is not None:
-        completion = await openai_client.beta.chat.completions.parse(
-            model=OPENAI_MODEL,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "אתה עוזר ביטוח ישראלי המשיב בעברית. "
-                        "ב-cited_clauses העתק תמיד תת-מחרוזת מדויקת מילה-במילה מתוך הטקסט בפורמט '[עמוד X] <ציטוט מדויק>'. "
-                        "השדה is_covered_by_text מייצג כיסוי טקסטואלי עקרוני בלבד: החזר true גם אם יש תנאי תוקף, תקופת אכשרה או גיל נהג (הנבדקים במנוע הדטרמיניסטי), והחזר false רק אם האירוע מוחרג מהותית בטקסט (כגון נהיגה בשכרות/סמים)."
-                    ),
-                },
-                {"role": "user", "content": prompt},
-            ],
-            response_format=_LLMCoverageSchema,
-            temperature=0.1,
-        )
-        _record_openai_usage(completion)
-        parsed = completion.choices[0].message.parsed
-        analysis = LLMCoverageAnalysis(**parsed.model_dump())
-    else:
+        try:
+            completion = await openai_client.beta.chat.completions.parse(
+                model=OPENAI_MODEL,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "אתה עוזר ביטוח ישראלי המשיב בעברית. "
+                            "ב-cited_clauses העתק תמיד תת-מחרוזת מדויקת מילה-במילה מתוך הטקסט בפורמט '[עמוד X] <ציטוט מדויק>'. "
+                            "השדה is_covered_by_text מייצג כיסוי טקסטואלי עקרוני בלבד: החזר true גם אם יש תנאי תוקף, תקופת אכשרה או גיל נהג (הנבדקים במנוע הדטרמיניסטי), והחזר false רק אם האירוע מוחרג מהותית בטקסט (כגון נהיגה בשכרות/סמים)."
+                        ),
+                    },
+                    {"role": "user", "content": prompt},
+                ],
+                response_format=_LLMCoverageSchema,
+                temperature=0.1,
+            )
+            _record_openai_usage(completion)
+            parsed = completion.choices[0].message.parsed
+            analysis = LLMCoverageAnalysis(**parsed.model_dump())
+        except Exception as exc:
+            logger.warning("OpenAI answer_coverage_question failed, falling back: %s", exc)
+
+    if analysis is None:
         gemini_client = _get_client()
         if gemini_client is not None:
-            response = await gemini_client.aio.models.generate_content(
-                model=MODEL_NAME,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    response_schema=_LLMCoverageSchema,
-                    temperature=0.1,
-                ),
-            )
-            _record_gemini_usage(response)
-            parsed = _LLMCoverageSchema.model_validate_json(response.text)
-            analysis = LLMCoverageAnalysis(**parsed.model_dump())
-        else:
-            analysis = _offline_answer_coverage(context_text, question)
-            _record_offline_usage(f"{context_text}\n{question}", analysis.model_dump_json())
+            try:
+                response = await gemini_client.aio.models.generate_content(
+                    model=MODEL_NAME,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=_LLMCoverageSchema,
+                        temperature=0.1,
+                    ),
+                )
+                _record_gemini_usage(response)
+                parsed = _LLMCoverageSchema.model_validate_json(response.text)
+                analysis = LLMCoverageAnalysis(**parsed.model_dump())
+            except Exception as exc:
+                logger.warning("Gemini answer_coverage_question failed, falling back: %s", exc)
+
+    if analysis is None:
+        analysis = _offline_answer_coverage(context_text, question)
+        _record_offline_usage(f"{context_text}\n{question}", analysis.model_dump_json())
 
     analysis.verified_citations = verify_citations(policy_text, analysis.cited_clauses)
     return analysis
@@ -556,31 +588,37 @@ async def classify_claim_triage(
 
     openai_client = _get_openai_client()
     if openai_client is not None:
-        completion = await openai_client.beta.chat.completions.parse(
-            model=OPENAI_MODEL,
-            messages=[
-                {"role": "system", "content": "אתה מערכת מיון תביעות ביטוח (Claims Triage) בישראל."},
-                {"role": "user", "content": prompt},
-            ],
-            response_format=LLMClaimClassification,
-            temperature=0.1,
-        )
-        _record_openai_usage(completion)
-        return completion.choices[0].message.parsed
+        try:
+            completion = await openai_client.beta.chat.completions.parse(
+                model=OPENAI_MODEL,
+                messages=[
+                    {"role": "system", "content": "אתה מערכת מיון תביעות ביטוח (Claims Triage) בישראל."},
+                    {"role": "user", "content": prompt},
+                ],
+                response_format=LLMClaimClassification,
+                temperature=0.1,
+            )
+            _record_openai_usage(completion)
+            return completion.choices[0].message.parsed
+        except Exception as exc:
+            logger.warning("OpenAI classify_claim_triage failed, falling back: %s", exc)
 
     gemini_client = _get_client()
     if gemini_client is not None:
-        response = await gemini_client.aio.models.generate_content(
-            model=MODEL_NAME,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=LLMClaimClassification,
-                temperature=0.1,
-            ),
-        )
-        _record_gemini_usage(response)
-        return LLMClaimClassification.model_validate_json(response.text)
+        try:
+            response = await gemini_client.aio.models.generate_content(
+                model=MODEL_NAME,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=LLMClaimClassification,
+                    temperature=0.1,
+                ),
+            )
+            _record_gemini_usage(response)
+            return LLMClaimClassification.model_validate_json(response.text)
+        except Exception as exc:
+            logger.warning("Gemini classify_claim_triage failed, falling back: %s", exc)
 
     classification = _offline_classify_claim(context_text, claim)
     _record_offline_usage(
@@ -618,38 +656,44 @@ async def analyze_cross_policies(
 
     openai_client = _get_openai_client()
     if openai_client is not None:
-        completion = await openai_client.beta.chat.completions.parse(
-            model=OPENAI_MODEL,
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "אתה יועץ ביטוח בכיר המנתח כפילויות ופערי כיסוי. "
-                        "אל תסווג מעשים בלתי חוקיים או חריגים סטטוטוריים (כמו נהיגה בשכרות/סמים, נזק במתכוון או מרוצים) כפערי כיסוי, "
-                        "ואל תמליץ לקנות להם הרחבות. התמקד רק בפערי כיסוי ביטוחיים אמיתיים כמו גבול צד ג', רכב חלופי, שמשות וגרירה או כיסוי אמבולטורי."
-                    ),
-                },
-                {"role": "user", "content": prompt},
-            ],
-            response_format=LLMCrossPolicyAnalysis,
-            temperature=0.1,
-        )
-        _record_openai_usage(completion)
-        return completion.choices[0].message.parsed
+        try:
+            completion = await openai_client.beta.chat.completions.parse(
+                model=OPENAI_MODEL,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "אתה יועץ ביטוח בכיר המנתח כפילויות ופערי כיסוי. "
+                            "אל תסווג מעשים בלתי חוקיים או חריגים סטטוטוריים (כמו נהיגה בשכרות/סמים, נזק במתכוון או מרוצים) כפערי כיסוי, "
+                            "ואל תמליץ לקנות להם הרחבות. התמקד רק בפערי כיסוי ביטוחיים אמיתיים כמו גבול צד ג', רכב חלופי, שמשות וגרירה או כיסוי אמבולטורי."
+                        ),
+                    },
+                    {"role": "user", "content": prompt},
+                ],
+                response_format=LLMCrossPolicyAnalysis,
+                temperature=0.1,
+            )
+            _record_openai_usage(completion)
+            return completion.choices[0].message.parsed
+        except Exception as exc:
+            logger.warning("OpenAI analyze_cross_policies failed, falling back: %s", exc)
 
     gemini_client = _get_client()
     if gemini_client is not None:
-        response = await gemini_client.aio.models.generate_content(
-            model=MODEL_NAME,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=LLMCrossPolicyAnalysis,
-                temperature=0.1,
-            ),
-        )
-        _record_gemini_usage(response)
-        return LLMCrossPolicyAnalysis.model_validate_json(response.text)
+        try:
+            response = await gemini_client.aio.models.generate_content(
+                model=MODEL_NAME,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=LLMCrossPolicyAnalysis,
+                    temperature=0.1,
+                ),
+            )
+            _record_gemini_usage(response)
+            return LLMCrossPolicyAnalysis.model_validate_json(response.text)
+        except Exception as exc:
+            logger.warning("Gemini analyze_cross_policies failed, falling back: %s", exc)
 
     analysis = _offline_analyze_cross_policies(policies_data)
     _record_offline_usage(
