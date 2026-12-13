@@ -165,7 +165,7 @@ export function PolicyAssistantTab({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".pdf"
+              accept=".pdf,.png,.jpg,.jpeg"
               onChange={handleFileChange}
               className="hidden"
             />
@@ -176,7 +176,7 @@ export function PolicyAssistantTab({
               className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
             >
               <Upload className="h-4 w-4" />
-              העלאת PDF
+              העלאת PDF / תמונה
             </button>
           </div>
         </div>
@@ -423,14 +423,32 @@ export function PolicyAssistantTab({
                 ציטוטים מדויקים מהפוליסה
               </h4>
               <ul className="space-y-2">
-                {answer.analysis.cited_clauses.map((clause, idx) => (
-                  <li
-                    key={idx}
-                    className="rounded-xl border border-indigo-100 bg-indigo-50/50 px-3 py-2 text-xs font-medium text-indigo-950"
-                  >
-                    {clause}
-                  </li>
-                ))}
+                {answer.analysis.cited_clauses.map((clause, idx) => {
+                  const verification = answer.analysis.verified_citations?.[idx];
+                  const isVerified =
+                    verification?.page_found && verification?.text_verified;
+                  return (
+                    <li
+                      key={idx}
+                      className="rounded-xl border border-indigo-100 bg-indigo-50/50 px-3 py-2 text-xs font-medium text-indigo-950"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span>{clause}</span>
+                        {verification && (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                              isVerified
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-amber-100 text-amber-800"
+                            }`}
+                          >
+                            {isVerified ? "מאומת מול המקור" : "דורש בדיקת עמוד"}
+                          </span>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             </div>
 

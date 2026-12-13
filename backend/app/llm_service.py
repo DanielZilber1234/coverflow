@@ -205,7 +205,34 @@ def _offline_classify_claim(context_text: str, claim: ClaimTriageRequest) -> LLM
     )
 
 
-def extract_policy_identity(policy_text: str) -> PolicyIdentity:
+async def extract_text_with_vision(file_bytes: bytes, mime_type: str) -> str:
+    """Extract Hebrew policy text from a scanned PDF or image via Gemini Vision or offline fallback."""
+    client = _get_client()
+    if client is None:
+        return (
+            "--- [עמוד 1] ---\n"
+            f"[חילוץ OCR אופליין עבור קובץ {mime_type}]\n"
+            "פוליסת ביטוח רכב מקיף מס' CF-IL-2025-88412, מגן ישראל ביטוח בע\"מ.\n"
+            "כיסוי לנזקי תאונה, התנגשות וצד ג', השתתפות עצמית בסיסית 1,500 ש\"ח, "
+            "הרחבת נהג צעיר בתוספת 750 ש\"ח."
+        )
+
+    prompt = (
+        "חלץ את כל הטקסט מתוך מסמך הפוליסה הסרוק או התמונה שלפניך בעברית מדויקת. "
+        "חלק את הפלט לעמודים באמצעות הכותרת '--- [עמוד 1] ---', '--- [עמוד 2] ---' וכן הלאה."
+    )
+    response = await client.aio.models.generate_content(
+        model=MODEL_NAME,
+        contents=[
+            prompt,
+            types.Part.from_bytes(data=file_bytes, mime_type=mime_type),
+        ],
+        config=types.GenerateContentConfig(temperature=0.1),
+    )
+    return (response.text or "").strip()
+
+
+async def extract_policy_identity(policy_text: str) -> PolicyIdentity:
     """Extract structured PolicyIdentity from raw policy text via Gemini or offline fallback."""
     client = _get_client()
     if client is None:
@@ -216,7 +243,7 @@ def extract_policy_identity(policy_text: str) -> PolicyIdentity:
         "החזר תאריכים בפורמט YYYY-MM-DD, סכומים בשקלים, ורשימות קצרות וברורות בעברית.\n\n"
         f"טקסט הפוליסה:\n{policy_text}"
     )
-    response = client.models.generate_content(
+    response = await client.aio.models.generate_content(
         model=MODEL_NAME,
         contents=prompt,
         config=types.GenerateContentConfig(
@@ -228,7 +255,7 @@ def extract_policy_identity(policy_text: str) -> PolicyIdentity:
     return PolicyIdentity.model_validate_json(response.text)
 
 
-def answer_coverage_question(policy_text: str, question: str) -> LLMCoverageAnalysis:
+async def answer_coverage_question(policy_text: str, question: str) -> LLMCoverageAnalysis:
     """Answer a coverage question using RAG chunks and verify [עמוד X] citations."""
     chunks = retrieve_relevant_chunks(policy_text, question, top_k=5)
     context_text = _format_chunks_for_prompt(chunks, policy_text)
@@ -244,7 +271,7 @@ def answer_coverage_question(policy_text: str, question: str) -> LLMCoverageAnal
             f"קטעים רלוונטיים מהפוליסה:\n{context_text}\n\n"
             f"שאלת המבוטח: {question}"
         )
-        response = client.models.generate_content(
+        response = await client.aio.models.generate_content(
             model=MODEL_NAME,
             contents=prompt,
             config=types.GenerateContentConfig(
@@ -260,7 +287,9 @@ def answer_coverage_question(policy_text: str, question: str) -> LLMCoverageAnal
     return analysis
 
 
-def classify_claim_triage(policy_text: str, claim: ClaimTriageRequest) -> LLMClaimClassification:
+async def classify_claim_triage(
+    policy_text: str, claim: ClaimTriageRequest
+) -> LLMClaimClassification:
     """Classify an incoming claim using RAG-retrieved policy chunks."""
     chunks = retrieve_relevant_chunks(policy_text, claim.incident_description, top_k=5)
     context_text = _format_chunks_for_prompt(chunks, policy_text)
@@ -281,7 +310,7 @@ def classify_claim_triage(policy_text: str, claim: ClaimTriageRequest) -> LLMCla
         f"- נזק מוערך (₪): {claim.estimated_damage_ils}\n"
         f"- מסמכים שצורפו: {claim.attached_documents}\n"
     )
-    response = client.models.generate_content(
+    response = await client.aio.models.generate_content(
         model=MODEL_NAME,
         contents=prompt,
         config=types.GenerateContentConfig(

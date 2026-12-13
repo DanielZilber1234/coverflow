@@ -1,3 +1,4 @@
+import asyncio
 from datetime import date
 
 import pytest
@@ -36,7 +37,7 @@ def test_offline_mode_returns_none_client(monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_offline_extract_policy_identity(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    identity = extract_policy_identity(SAMPLE_POLICY_TEXT)
+    identity = asyncio.run(extract_policy_identity(SAMPLE_POLICY_TEXT))
     assert isinstance(identity, PolicyIdentity)
     assert identity.policy_number
     assert identity.base_deductible_ils >= 0
@@ -46,9 +47,11 @@ def test_offline_answer_coverage_question_has_page_citations(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    analysis = answer_coverage_question(
-        SAMPLE_POLICY_TEXT,
-        "נהג בן 22 פגע ברכב חונה, האם יש כיסוי?",
+    analysis = asyncio.run(
+        answer_coverage_question(
+            SAMPLE_POLICY_TEXT,
+            "נהג בן 22 פגע ברכב חונה, האם יש כיסוי?",
+        )
     )
     assert isinstance(analysis, LLMCoverageAnalysis)
     assert len(analysis.cited_clauses) > 0
@@ -67,7 +70,7 @@ def test_offline_classify_claim_triage_detects_missing_docs(
         estimated_damage_ils=8500.0,
         attached_documents=["צילום רישיון נהיגה"],
     )
-    result = classify_claim_triage(SAMPLE_POLICY_TEXT, claim)
+    result = asyncio.run(classify_claim_triage(SAMPLE_POLICY_TEXT, claim))
     assert isinstance(result, LLMClaimClassification)
     assert result.recommended_decision == TriageDecision.MISSING_DOCUMENTS
     assert "דוח שמאי" in result.missing_documents

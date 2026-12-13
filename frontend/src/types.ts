@@ -17,6 +17,8 @@ export interface PolicyIdentity {
   young_driver_covered: boolean;
   young_driver_extra_deductible_ils: number;
   max_coverage_limit_ils: number;
+  waiting_period_days?: number;
+  water_damage_deductible_ils?: number | null;
   key_coverages: string[];
   key_exclusions: string[];
 }
@@ -34,12 +36,19 @@ export interface CoverageQuestionRequest {
   incident_date?: string | null;
 }
 
+export interface CitationVerification {
+  clause: string;
+  page_found: boolean;
+  text_verified: boolean;
+}
+
 export interface LLMCoverageAnalysis {
   is_covered_by_text: boolean;
   plain_hebrew_explanation: string;
   cited_clauses: string[];
   conditions_or_caveats: string[];
   confidence_score: number;
+  verified_citations?: CitationVerification[];
 }
 
 export interface DeterministicFinancialBreakdown {

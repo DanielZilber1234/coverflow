@@ -1,7 +1,7 @@
 from datetime import date
 from typing import Optional
 
-from app.schemas import DeterministicFinancialBreakdown, PolicyIdentity
+from app.schemas import DeterministicFinancialBreakdown, PolicyIdentity, PolicyType
 
 
 def evaluate_deterministic_rules(
@@ -10,7 +10,7 @@ def evaluate_deterministic_rules(
     driver_age: Optional[int] = None,
     estimated_damage_ils: Optional[float] = None,
 ) -> DeterministicFinancialBreakdown:
-    """Evaluate deterministic policy validity, young driver rules, and ILS payout."""
+    """Evaluate deterministic policy validity, waiting periods, driver rules, and ILS payout."""
     check_date = incident_date or date.today()
     notes: list[str] = []
 
@@ -33,8 +33,36 @@ def evaluate_deterministic_rules(
         f"(טווח כיסוי: {policy.start_date.isoformat()}–{policy.expiration_date.isoformat()})."
     )
 
-    deductible = policy.base_deductible_ils
-    notes.append(f"השתתפות עצמית בסיסית: {policy.base_deductible_ils:,.2f} ₪.")
+    if policy.policy_type == PolicyType.HEALTH and policy.waiting_period_days > 0:
+        elapsed_days = (check_date - policy.start_date).days
+        if elapsed_days < policy.waiting_period_days:
+            reason = (
+                f"תקופת אכשרה טרם הסתיימה: נדרשים {policy.waiting_period_days} ימי אכשרה, "
+                f"וחלפו {elapsed_days} ימים בלבד מתחילת הפוליסה."
+            )
+            notes.append(reason)
+            return DeterministicFinancialBreakdown(
+                is_policy_active_on_date=True,
+                hard_stop_reason=reason,
+                calculated_deductible_ils=0.0,
+                estimated_insurer_payout_ils=0.0,
+                calculation_notes=notes,
+            )
+        notes.append(
+            f"תקופת אכשרה הושלמה ({elapsed_days} ימים >= {policy.waiting_period_days} ימים)."
+        )
+
+    if (
+        policy.policy_type == PolicyType.APARTMENT
+        and policy.water_damage_deductible_ils is not None
+    ):
+        deductible = policy.water_damage_deductible_ils
+        notes.append(
+            f"השתתפות עצמית ייעודית לנזקי צנרת בדירה: {deductible:,.2f} ₪."
+        )
+    else:
+        deductible = policy.base_deductible_ils
+        notes.append(f"השתתפות עצמית בסיסית: {policy.base_deductible_ils:,.2f} ₪.")
 
     if driver_age is not None and driver_age < 24:
         if not policy.young_driver_covered:
@@ -88,4 +116,3 @@ def evaluate_deterministic_rules(
         estimated_insurer_payout_ils=capped_payout,
         calculation_notes=notes,
     )
-

@@ -13,8 +13,9 @@ from app.llm_service import (
     answer_coverage_question,
     classify_claim_triage,
     extract_policy_identity,
+    extract_text_with_vision,
 )
-from app.pdf_service import extract_pdf_pages
+from app.pdf_service import inspect_pdf_pages
 from app.schemas import (
     ClaimTriageRequest,
     ClaimTriageResult,
@@ -192,20 +193,43 @@ def api_seed_demo_policy() -> PolicyRecord:
 @app.post("/api/policies/upload", response_model=PolicyRecord)
 async def upload_policy(file: UploadFile = File(...)) -> PolicyRecord:
     filename = file.filename or "policy.pdf"
-    if not filename.lower().endswith(".pdf"):
+    lower_name = filename.lower()
+    image_mime_map = {
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+    }
+    matched_image_ext = next((ext for ext in image_mime_map if lower_name.endswith(ext)), None)
+
+    if not lower_name.endswith(".pdf") and matched_image_ext is None:
         raise HTTPException(
             status_code=400,
-            detail="ניתן להעלות קבצים בפורמט PDF בלבד (.pdf).",
+            detail="ניתן להעלות קבצים בפורמט PDF או תמונה (.pdf, .png, .jpg, .jpeg) בלבד.",
         )
 
     started = time.perf_counter()
     file_bytes = await file.read()
-    try:
-        raw_text, page_count = extract_pdf_pages(file_bytes)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if not file_bytes:
+        raise HTTPException(status_code=422, detail="הקובץ שהועלה ריק.")
 
-    identity = extract_policy_identity(raw_text)
+    if matched_image_ext is not None:
+        raw_text = await extract_text_with_vision(
+            file_bytes, image_mime_map[matched_image_ext]
+        )
+        page_count = 1
+    else:
+        try:
+            pdf_info = inspect_pdf_pages(file_bytes)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        page_count = pdf_info["page_count"]
+        if pdf_info["needs_vision_ocr"]:
+            raw_text = await extract_text_with_vision(file_bytes, "application/pdf")
+        else:
+            raw_text = pdf_info["text"]
+
+    identity = await extract_policy_identity(raw_text)
     record = _insert_policy(filename, page_count, raw_text, identity)
     latency_ms = int((time.perf_counter() - started) * 1000)
 
@@ -245,7 +269,7 @@ def list_policies() -> list[PolicyRecord]:
 
 
 @app.post("/api/policies/{policy_id}/ask", response_model=CoverageAnswer)
-def ask_coverage_question(
+async def ask_coverage_question(
     policy_id: int, payload: CoverageQuestionRequest
 ) -> CoverageAnswer:
     started = time.perf_counter()
@@ -257,7 +281,7 @@ def ask_coverage_question(
         driver_age=payload.driver_age,
         estimated_damage_ils=payload.estimated_damage_ils,
     )
-    analysis = answer_coverage_question(raw_text, payload.question)
+    analysis = await answer_coverage_question(raw_text, payload.question)
     latency_ms = int((time.perf_counter() - started) * 1000)
 
     summary = (
@@ -282,7 +306,7 @@ def ask_coverage_question(
 
 
 @app.post("/api/claims/triage", response_model=ClaimTriageResult)
-def triage_claim(payload: ClaimTriageRequest) -> ClaimTriageResult:
+async def triage_claim(payload: ClaimTriageRequest) -> ClaimTriageResult:
     started = time.perf_counter()
     policy_record, raw_text = _get_policy_or_404(payload.policy_id)
 
@@ -292,7 +316,7 @@ def triage_claim(payload: ClaimTriageRequest) -> ClaimTriageResult:
         driver_age=payload.driver_age,
         estimated_damage_ils=payload.estimated_damage_ils,
     )
-    classification = classify_claim_triage(raw_text, payload)
+    classification = await classify_claim_triage(raw_text, payload)
 
     final_decision = (
         TriageDecision.REJECTED_HARD_STOP

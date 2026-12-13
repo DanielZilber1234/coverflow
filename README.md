@@ -8,7 +8,7 @@
 Insurance policy PDFs are dense, clause-heavy documents, while claims operations teams must rapidly validate policy dates, driver age eligibility, deductibles, and missing paperwork without risking LLM hallucinations on financial or legal rules.
 
 CoverFlow solves this by strictly separating **probabilistic AI reasoning** from **deterministic business logic**:
-- **Customer Policy Assistant:** Ingests policy PDFs (or a built-in Hebrew car insurance demo policy), extracts structured policy metadata, answers coverage questions with exact `[עמוד X]` page citations, and computes exact deductibles and payouts.
+- **Customer Policy Assistant:** Ingests digital or scanned policy PDFs/images (via `pypdf` + Gemini Vision OCR), retrieves relevant sections with RAG embeddings, extracts structured policy metadata, answers coverage questions with verified `[עמוד X]` page citations, and computes exact deductibles and payouts across Car, Health, and Apartment policies.
 - **Claims Triage Dashboard:** Categorizes incoming claims, detects missing documents, drafts empathetic Hebrew customer replies, generates CRM-ready JSON, and enforces deterministic hard-stops.
 - **AI Observability:** Logs endpoint latency (`ms`), confidence scores, and decision summaries to SQLite.
 
@@ -29,9 +29,9 @@ flowchart LR
 ```
 
 ### Non-Negotiable Guardrails
-1. **Hard-Stop Override:** If `calculator.py` detects an out-of-window incident date or an excluded young driver (`< 24`), `main.py` overrides any positive LLM recommendation and returns `rejected_hard_stop` with `0` ILS payout.
-2. **Grounded Citations:** Coverage explanations cite extracted `[עמוד X]` page markers from the PDF text.
-3. **Zero-Friction Offline Mode:** If `GEMINI_API_KEY` is unset or left as the placeholder, `llm_service.py` seamlessly falls back to realistic Hebrew structured outputs so the entire app and test suite run without external API keys.
+1. **Hard-Stop Override:** If `calculator.py` detects an out-of-window incident date, an active Health waiting period (`waiting_period_days`), or an excluded young driver (`< 24`), `main.py` overrides any positive LLM recommendation and returns `rejected_hard_stop` with `0` ILS payout. It also applies Apartment-specific `water_damage_deductible_ils` rules deterministically.
+2. **RAG & Automated Citation Verification:** `rag_service.py` chunks policies per page and retrieves top-k relevant clauses (`gemini-embedding-001` or offline TF vectors), while `citation_verifier.py` verifies every `[עמוד X]` citation against the source page text.
+3. **Multimodal Vision OCR & Async AI:** Scanned PDFs and images (`.png`, `.jpg`, `.jpeg`) are automatically routed through `extract_text_with_vision` (`client.aio`), with a deterministic Hebrew fallback when `GEMINI_API_KEY` is unset.
 
 ---
 

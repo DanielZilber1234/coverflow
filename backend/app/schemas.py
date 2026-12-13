@@ -31,6 +31,10 @@ class PolicyIdentity(BaseModel):
         default=0.0, ge=0, description="תוספת השתתפות עצמית לנהג צעיר בשקלים"
     )
     max_coverage_limit_ils: float = Field(ge=0, description="תקרת כיסוי מקסימלית בשקלים")
+    waiting_period_days: int = Field(default=0, ge=0, description="תקופת אכשרה בימים לביטוח בריאות")
+    water_damage_deductible_ils: Optional[float] = Field(
+        default=None, ge=0, description="השתתפות עצמית ייעודית לנזקי צנרת בביטוח דירה"
+    )
     key_coverages: list[str] = Field(description="רשימת כיסויים עיקריים בשפה פשוטה")
     key_exclusions: list[str] = Field(description="רשימת חריגים בולטים בפוליסה")
 

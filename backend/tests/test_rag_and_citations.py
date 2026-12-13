@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from app.citation_verifier import verify_citations
@@ -68,9 +70,11 @@ def test_answer_coverage_question_populates_verified_citations(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    analysis = answer_coverage_question(
-        MULTI_PAGE_POLICY,
-        "האם נהיגה תחת השפעת אלכוהול מכוסה?",
+    analysis = asyncio.run(
+        answer_coverage_question(
+            MULTI_PAGE_POLICY,
+            "האם נהיגה תחת השפעת אלכוהול מכוסה?",
+        )
     )
     assert len(analysis.verified_citations) > 0
     assert all("page_found" in item and "text_verified" in item for item in analysis.verified_citations)
