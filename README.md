@@ -48,8 +48,8 @@ Results from running `python -m evals.run_eval` against the 20-case Hebrew groun
 | **Financial Payout Exact Match Rate** | **100.0%** |
 | **Guardrail & Prompt-Injection Defense** | **100.0%** |
 | **Claims Triage & Cross-Policy Accuracy** | **100.0%** |
-| **P50 / P95 Latency (ms)** | **3035.0 / 3830.0** |
-| **Total Eval Cost (20 Cases)** | **\$0.006517** |
+| **P50 / P95 Latency (ms)** | **2842.0 / 3826.0** |
+| **Total Eval Cost (20 Cases)** | **\$0.006577** |
 
 ---
 
