@@ -360,6 +360,29 @@ export function ClaimsTriageTab({
               </div>
             </div>
 
+            {/* Deterministic Calculation Steps */}
+            {(result.financials.calculation_steps?.length ||
+              result.financials.calculation_notes.length > 0) && (
+              <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <div className="mb-2 text-xs font-bold text-slate-700">
+                  פירוט שלבי החישוב הדטרמיניסטי
+                </div>
+                <ul className="space-y-1.5 text-xs text-slate-700">
+                  {(result.financials.calculation_steps?.length
+                    ? result.financials.calculation_steps
+                    : result.financials.calculation_notes
+                  ).map((step, idx) => (
+                    <li
+                      key={idx}
+                      className="rounded-lg bg-white px-3 py-1.5 font-medium shadow-xs"
+                    >
+                      {step}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             {/* Collapsible Raw CRM JSON */}
             <div className="mt-5 border-t border-slate-100 pt-4">
               <button

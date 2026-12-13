@@ -32,6 +32,13 @@ def test_cross_analyze_rejects_invalid_requests(
         )
         assert missing_resp.status_code == 404
 
+        dup_demo_id = client.post("/api/policies/seed-demo").json()["id"]
+        same_num_resp = client.post(
+            "/api/policies/cross-analyze",
+            json={"policy_ids": [1, dup_demo_id]},
+        )
+        assert same_num_resp.status_code == 400
+
 
 def test_cross_analyze_two_policies_end_to_end(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -32,6 +32,9 @@ _OPENAI_PLACEHOLDER = "your_openai_api_key_here"
 
 
 class _LLMCoverageSchema(BaseModel):
+    reasoning_steps: str = Field(
+        description="ניתוח צעד-אחר-צעד בעברית של הסעיף הרלוונטי והחריגים לפני קביעת הכיסוי"
+    )
     is_covered_by_text: bool = Field(description="האם האירוע מכוסה לפי נוסח הפוליסה")
     plain_hebrew_explanation: str = Field(description="הסבר ברור ותמציתי בעברית למבוטח")
     cited_clauses: list[str] = Field(description="ציטוטים מדויקים ומספרי עמודים מהפוליסה")
@@ -182,6 +185,7 @@ def _offline_answer_coverage(context_text: str, question: str) -> LLMCoverageAna
 
     if "שכרות" in q_lower or "אלכוהול" in q_lower:
         return LLMCoverageAnalysis(
+            reasoning_steps="שלב 1: אותר סעיף חריג כללי לשכרות/אלכוהול. שלב 2: האירוע מוחרג במפורש.",
             is_covered_by_text=False,
             plain_hebrew_explanation=(
                 "לפי סעיף החריגים בפוליסה, נזק שנגרם בעת נהיגה תחת השפעת אלכוהול או סמים "
@@ -194,6 +198,7 @@ def _offline_answer_coverage(context_text: str, question: str) -> LLMCoverageAna
 
     if "צעיר" in q_lower or "22" in q_lower or "21" in q_lower or "23" in q_lower:
         return LLMCoverageAnalysis(
+            reasoning_steps="שלב 1: אותר כיסוי תאונה והתנגשות. שלב 2: אותרה הרחבת נהג צעיר בכפוף לתוספת השתתפות עצמית.",
             is_covered_by_text=True,
             plain_hebrew_explanation=(
                 "הפוליסה כוללת הרחבה לנהג צעיר (מתחת לגיל 24) במקרה של תאונת פח או פגיעה ברכב חונה, "
@@ -224,6 +229,7 @@ def _offline_answer_coverage(context_text: str, question: str) -> LLMCoverageAna
     )
 
     return LLMCoverageAnalysis(
+        reasoning_steps="שלב 1: אותר סעיף כיסוי תואם בפוליסה. שלב 2: לא אותר חריג מהותי המונע כיסוי עקרוני.",
         is_covered_by_text=True,
         plain_hebrew_explanation=(
             "על פי נוסח הפוליסה, האירוע המפורט מכוסה במסגרת תנאי הפוליסה, "
@@ -452,14 +458,35 @@ async def extract_policy_identity(policy_text: str) -> PolicyIdentity:
     return identity
 
 
-async def answer_coverage_question(policy_text: str, question: str) -> LLMCoverageAnalysis:
-    """Answer a coverage question using RAG chunks and verify [עמוד X] citations."""
+async def answer_coverage_question(
+    policy_text: str,
+    question: str,
+    policy_identity: Optional[PolicyIdentity] = None,
+) -> LLMCoverageAnalysis:
+    """Answer a coverage question using RAG chunks, CoT reasoning, and verified [עמוד X] citations."""
     chunks = retrieve_relevant_chunks(policy_text, question, top_k=5)
     context_text = _format_chunks_for_prompt(chunks, policy_text)
+
+    identity_block = ""
+    if policy_identity is not None:
+        identity_block = (
+            "פרטי תעודת זהות פוליסה מאומתים:\n"
+            f"- סוג פוליסה: {policy_identity.policy_type.value}\n"
+            f"- תקופת ביטוח: {policy_identity.start_date.isoformat()} עד {policy_identity.expiration_date.isoformat()}\n"
+            f"- השתתפות עצמית בסיסית: {policy_identity.base_deductible_ils:,.0f} ₪\n"
+            f"- כיסוי נהג צעיר (< 24): {'כן' if policy_identity.young_driver_covered else 'לא'}\n\n"
+        )
+
     prompt = (
-        "אתה עוזר ביטוח ישראלי. ענה על שאלת המבוטח אך ורק על בסיס הקטעים הרלוונטיים מהפוליסה שלהלן. "
-        "חובה לצטט מספרי עמודים מדויקים בפורמט [עמוד X] מתוך הקטעים. "
-        "אם הכיסוי אינו מופיע בקטעים, ציין זאת במפורש.\n\n"
+        "אתה עוזר ביטוח ישראלי. ענה על שאלת המבוטח אך ורק על בסיס הקטעים הרלוונטיים מהפוליסה שלהלן.\n"
+        "כללים מחייבים:\n"
+        "1. ב-reasoning_steps: נתח צעד-אחר-צעד (1. מה סוג האירוע, 2. איזה סעיף כיסוי רלוונטי, 3. האם קיים חריג מהותי) לפני שאתה קובע is_covered_by_text.\n"
+        "2. ב-cited_clauses: חובה להתחיל כל פריט בתגית [עמוד X] ולאחריה להעתיק ציטוט מדויק מילה-במילה (תת-מחרוזת זהה לחלוטין) מתוך קטעי הפוליסה שסופקו, ללא פרפראזה וללא שינוי מילים.\n"
+        "3. כללי הכרעה עבור is_covered_by_text (כיסוי טקסטואלי עקרוני בלבד):\n"
+        "   - החזר true אם סוג האירוע מכוסה עקרונית לפי סעיפי הפוליסה, גם אם קיימים בפוליסה תנאים כמותיים או תלויי-זמן כמו תאריכי תוקף, תקופת אכשרה, גיל נהג או גובה השתתפות עצמית (שכן תנאים אלה נבדקים בנפרד במנוע החוקים הדטרמיניסטי).\n"
+        "   - החזר false אך ורק אם האירוע עצמו מוחרג במפורש מבחינה מהותית בטקסט הפוליסה (למשל נהיגה בשכרות/סמים, נזק במתכוון, או תחום שאינו כלול בפוליסה).\n"
+        "4. אם הכיסוי אינו מופיע בקטעים, ציין זאת במפורש.\n\n"
+        f"{identity_block}"
         f"קטעים רלוונטיים מהפוליסה:\n{context_text}\n\n"
         f"שאלת המבוטח: {question}"
     )
@@ -469,7 +496,14 @@ async def answer_coverage_question(policy_text: str, question: str) -> LLMCovera
         completion = await openai_client.beta.chat.completions.parse(
             model=OPENAI_MODEL,
             messages=[
-                {"role": "system", "content": "אתה עוזר ביטוח ישראלי המשיב בעברית עם ציטוטי עמודים מדויקים."},
+                {
+                    "role": "system",
+                    "content": (
+                        "אתה עוזר ביטוח ישראלי המשיב בעברית. "
+                        "ב-cited_clauses העתק תמיד תת-מחרוזת מדויקת מילה-במילה מתוך הטקסט בפורמט '[עמוד X] <ציטוט מדויק>'. "
+                        "השדה is_covered_by_text מייצג כיסוי טקסטואלי עקרוני בלבד: החזר true גם אם יש תנאי תוקף, תקופת אכשרה או גיל נהג (הנבדקים במנוע הדטרמיניסטי), והחזר false רק אם האירוע מוחרג מהותית בטקסט (כגון נהיגה בשכרות/סמים)."
+                    ),
+                },
                 {"role": "user", "content": prompt},
             ],
             response_format=_LLMCoverageSchema,
@@ -573,6 +607,8 @@ async def analyze_cross_policies(
 
     prompt = (
         "אתה יועץ ביטוח בכיר המבצע ניתוח תיק פוליסות ישראלי. "
+        "אל תסווג מעשים בלתי חוקיים או חריגים סטטוטוריים (כמו נהיגה בשכרות/סמים, נזק במתכוון או מרוצים) כפערי כיסוי, "
+        "ואל תמליץ לקנות להם הרחבות. התמקד רק בפערי כיסוי ביטוחיים אמיתיים כמו גבול צד ג', רכב חלופי, שמשות וגרירה או כיסוי אמבולטורי.\n"
         "השווה בין הפוליסות שלהלן וזהה:\n"
         "1. כפילויות ביטוחיות (overlaps) עם הערכת חיסכון שנתי סבירה בשקלים.\n"
         "2. פערי כיסוי וסיכונים (coverage_gaps) עם רמת חומרה (high/medium/low) והמלצה מעשית.\n"
@@ -585,7 +621,14 @@ async def analyze_cross_policies(
         completion = await openai_client.beta.chat.completions.parse(
             model=OPENAI_MODEL,
             messages=[
-                {"role": "system", "content": "אתה יועץ ביטוח בכיר המנתח כפילויות ופערי כיסוי."},
+                {
+                    "role": "system",
+                    "content": (
+                        "אתה יועץ ביטוח בכיר המנתח כפילויות ופערי כיסוי. "
+                        "אל תסווג מעשים בלתי חוקיים או חריגים סטטוטוריים (כמו נהיגה בשכרות/סמים, נזק במתכוון או מרוצים) כפערי כיסוי, "
+                        "ואל תמליץ לקנות להם הרחבות. התמקד רק בפערי כיסוי ביטוחיים אמיתיים כמו גבול צד ג', רכב חלופי, שמשות וגרירה או כיסוי אמבולטורי."
+                    ),
+                },
                 {"role": "user", "content": prompt},
             ],
             response_format=LLMCrossPolicyAnalysis,

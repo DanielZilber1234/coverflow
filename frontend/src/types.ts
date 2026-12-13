@@ -50,6 +50,7 @@ export interface CitationVerification {
 }
 
 export interface LLMCoverageAnalysis {
+  reasoning_steps?: string;
   is_covered_by_text: boolean;
   plain_hebrew_explanation: string;
   cited_clauses: string[];
@@ -64,6 +65,7 @@ export interface DeterministicFinancialBreakdown {
   calculated_deductible_ils: number;
   estimated_insurer_payout_ils: number;
   calculation_notes: string[];
+  calculation_steps?: string[];
   missing_context_warnings?: string[];
 }
 
