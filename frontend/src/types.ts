@@ -108,7 +108,20 @@ export interface AuditLogEntry {
   latency_ms: number;
   confidence_score: number | null;
   decision_summary: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  estimated_cost_usd: number;
+  is_offline_fallback: boolean;
   created_at: string;
+}
+
+export interface AuditSummaryResponse {
+  total_requests: number;
+  total_input_tokens: number;
+  total_output_tokens: number;
+  total_cost_usd: number;
+  avg_latency_ms: number;
+  estimated_hours_saved: number;
 }
 
 export interface PolicyOverlapItem {

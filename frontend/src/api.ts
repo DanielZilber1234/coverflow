@@ -1,5 +1,6 @@
 import type {
   AuditLogEntry,
+  AuditSummaryResponse,
   ClaimTriageRequest,
   ClaimTriageResult,
   CoverageAnswer,
@@ -120,6 +121,11 @@ export async function crossAnalyzePolicies(
 
 export async function fetchAuditLogs(): Promise<AuditLogEntry[]> {
   const res = await fetch(`${API_BASE}/api/audit-logs`);
+  return handleResponse(res);
+}
+
+export async function fetchAuditSummary(): Promise<AuditSummaryResponse> {
+  const res = await fetch(`${API_BASE}/api/audit-logs/summary`);
   return handleResponse(res);
 }
 

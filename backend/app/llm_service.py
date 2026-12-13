@@ -1,3 +1,5 @@
+from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import date
 import os
 import re
@@ -23,6 +25,61 @@ from app.schemas import (
 
 MODEL_NAME = "gemini-2.5-flash"
 _PLACEHOLDER_KEY = "your_gemini_api_key_here"
+
+
+@dataclass
+class LLMUsageMetrics:
+    input_tokens: int = 0
+    output_tokens: int = 0
+    estimated_cost_usd: float = 0.0
+    is_offline_fallback: bool = False
+
+
+_last_usage_var: ContextVar[LLMUsageMetrics] = ContextVar(
+    "last_llm_usage_metrics", default=LLMUsageMetrics()
+)
+
+
+def calculate_gemini_cost_usd(
+    input_tokens: int, output_tokens: int, is_offline_fallback: bool
+) -> float:
+    """Compute estimated Gemini 2.5 Flash cost ($0.15/1M input, $0.60/1M output)."""
+    if is_offline_fallback:
+        return 0.0
+    cost = (input_tokens / 1_000_000) * 0.15 + (output_tokens / 1_000_000) * 0.60
+    return round(cost, 6)
+
+
+def get_last_usage_metrics() -> LLMUsageMetrics:
+    """Return usage metrics recorded by the most recent LLM call in this async context."""
+    return _last_usage_var.get()
+
+
+def _record_offline_usage(input_text: str, output_text: str) -> None:
+    in_tok = max(1, len(input_text) // 4)
+    out_tok = max(1, len(output_text) // 4)
+    _last_usage_var.set(
+        LLMUsageMetrics(
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            estimated_cost_usd=0.0,
+            is_offline_fallback=True,
+        )
+    )
+
+
+def _record_online_usage(response: object) -> None:
+    usage_meta = getattr(response, "usage_metadata", None)
+    in_tok = int(getattr(usage_meta, "prompt_token_count", 0) or 0)
+    out_tok = int(getattr(usage_meta, "candidates_token_count", 0) or 0)
+    _last_usage_var.set(
+        LLMUsageMetrics(
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            estimated_cost_usd=calculate_gemini_cost_usd(in_tok, out_tok, False),
+            is_offline_fallback=False,
+        )
+    )
 
 
 class _LLMCoverageSchema(BaseModel):
@@ -212,13 +269,15 @@ async def extract_text_with_vision(file_bytes: bytes, mime_type: str) -> str:
     """Extract Hebrew policy text from a scanned PDF or image via Gemini Vision or offline fallback."""
     client = _get_client()
     if client is None:
-        return (
+        text = (
             "--- [עמוד 1] ---\n"
             f"[חילוץ OCR אופליין עבור קובץ {mime_type}]\n"
             "פוליסת ביטוח רכב מקיף מס' CF-IL-2025-88412, מגן ישראל ביטוח בע\"מ.\n"
             "כיסוי לנזקי תאונה, התנגשות וצד ג', השתתפות עצמית בסיסית 1,500 ש\"ח, "
             "הרחבת נהג צעיר בתוספת 750 ש\"ח."
         )
+        _record_offline_usage(f"vision:{mime_type}:{len(file_bytes)}", text)
+        return text
 
     prompt = (
         "חלץ את כל הטקסט מתוך מסמך הפוליסה הסרוק או התמונה שלפניך בעברית מדויקת. "
@@ -232,6 +291,7 @@ async def extract_text_with_vision(file_bytes: bytes, mime_type: str) -> str:
         ],
         config=types.GenerateContentConfig(temperature=0.1),
     )
+    _record_online_usage(response)
     return (response.text or "").strip()
 
 
@@ -239,7 +299,9 @@ async def extract_policy_identity(policy_text: str) -> PolicyIdentity:
     """Extract structured PolicyIdentity from raw policy text via Gemini or offline fallback."""
     client = _get_client()
     if client is None:
-        return _offline_extract_policy_identity(policy_text)
+        identity = _offline_extract_policy_identity(policy_text)
+        _record_offline_usage(policy_text, identity.model_dump_json())
+        return identity
 
     prompt = (
         "אתה מומחה ביטוח ישראלי. חלץ את פרטי הפוליסה המובנים מהטקסט הבא בלבד. "
@@ -255,6 +317,7 @@ async def extract_policy_identity(policy_text: str) -> PolicyIdentity:
             temperature=0.1,
         ),
     )
+    _record_online_usage(response)
     return PolicyIdentity.model_validate_json(response.text)
 
 
@@ -266,6 +329,7 @@ async def answer_coverage_question(policy_text: str, question: str) -> LLMCovera
     client = _get_client()
     if client is None:
         analysis = _offline_answer_coverage(context_text, question)
+        _record_offline_usage(f"{context_text}\n{question}", analysis.model_dump_json())
     else:
         prompt = (
             "אתה עוזר ביטוח ישראלי. ענה על שאלת המבוטח אך ורק על בסיס הקטעים הרלוונטיים מהפוליסה שלהלן. "
@@ -283,6 +347,7 @@ async def answer_coverage_question(policy_text: str, question: str) -> LLMCovera
                 temperature=0.1,
             ),
         )
+        _record_online_usage(response)
         parsed = _LLMCoverageSchema.model_validate_json(response.text)
         analysis = LLMCoverageAnalysis(**parsed.model_dump())
 
@@ -299,7 +364,12 @@ async def classify_claim_triage(
 
     client = _get_client()
     if client is None:
-        return _offline_classify_claim(context_text, claim)
+        classification = _offline_classify_claim(context_text, claim)
+        _record_offline_usage(
+            f"{context_text}\n{claim.incident_description}",
+            classification.model_dump_json(),
+        )
+        return classification
 
     prompt = (
         "אתה מערכת מיון תביעות (Claims Triage) של חברת ביטוח ישראלית. "
@@ -322,6 +392,7 @@ async def classify_claim_triage(
             temperature=0.1,
         ),
     )
+    _record_online_usage(response)
     return LLMClaimClassification.model_validate_json(response.text)
 
 
@@ -379,7 +450,12 @@ async def analyze_cross_policies(
     """Analyze overlaps and coverage gaps across multiple policies."""
     client = _get_client()
     if client is None:
-        return _offline_analyze_cross_policies(policies_data)
+        analysis = _offline_analyze_cross_policies(policies_data)
+        _record_offline_usage(
+            "\n".join(str(p.get("raw_text", ""))[:500] for p in policies_data),
+            analysis.model_dump_json(),
+        )
+        return analysis
 
     formatted_policies: list[str] = []
     for item in policies_data:
@@ -409,4 +485,5 @@ async def analyze_cross_policies(
             temperature=0.1,
         ),
     )
+    _record_online_usage(response)
     return LLMCrossPolicyAnalysis.model_validate_json(response.text)

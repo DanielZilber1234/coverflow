@@ -148,3 +148,12 @@ class CrossPolicyAnalysisResult(BaseModel):
     confidence_score: float
     latency_ms: int
 
+
+class AuditSummaryResponse(BaseModel):
+    total_requests: int
+    total_input_tokens: int
+    total_output_tokens: int
+    total_cost_usd: float
+    avg_latency_ms: float
+    estimated_hours_saved: float
+

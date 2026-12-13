@@ -10,14 +10,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.calculator import evaluate_deterministic_rules
 from app.database import get_conn, init_db
 from app.llm_service import (
+    LLMUsageMetrics,
     analyze_cross_policies,
     answer_coverage_question,
     classify_claim_triage,
     extract_policy_identity,
     extract_text_with_vision,
+    get_last_usage_metrics,
 )
 from app.pdf_service import inspect_pdf_pages
 from app.schemas import (
+    AuditSummaryResponse,
     ClaimTriageRequest,
     ClaimTriageResult,
     CoverageAnswer,
@@ -114,16 +117,29 @@ def _log_audit(
     latency_ms: int,
     confidence_score: Optional[float],
     decision_summary: str,
+    usage: Optional[LLMUsageMetrics] = None,
 ) -> None:
-    """Record an AI/API execution entry in audit_logs."""
+    """Record an AI/API execution entry with FinOps token/cost telemetry in audit_logs."""
+    metrics = usage or LLMUsageMetrics()
     with get_conn() as conn:
         conn.execute(
             """
             INSERT INTO audit_logs (
-                endpoint, policy_id, latency_ms, confidence_score, decision_summary
-            ) VALUES (?, ?, ?, ?, ?);
+                endpoint, policy_id, latency_ms, confidence_score, decision_summary,
+                input_tokens, output_tokens, estimated_cost_usd, is_offline_fallback
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
             """,
-            (endpoint, policy_id, latency_ms, confidence_score, decision_summary),
+            (
+                endpoint,
+                policy_id,
+                latency_ms,
+                confidence_score,
+                decision_summary,
+                metrics.input_tokens,
+                metrics.output_tokens,
+                metrics.estimated_cost_usd,
+                1 if metrics.is_offline_fallback else 0,
+            ),
         )
 
 
@@ -251,6 +267,7 @@ async def cross_analyze_policies(
         policies_data.append({"record": record, "raw_text": raw_text})
 
     analysis = await analyze_cross_policies(policies_data)
+    usage = get_last_usage_metrics()
     total_savings = round(
         sum(item.estimated_annual_savings_ils for item in analysis.overlaps), 2
     )
@@ -266,6 +283,7 @@ async def cross_analyze_policies(
             f"{len(analysis.overlaps)} כפילויות, {len(analysis.coverage_gaps)} פערים, "
             f"חיסכון={total_savings:,.0f} ₪"
         ),
+        usage=usage,
     )
 
     return CrossPolicyAnalysisResult(
@@ -356,6 +374,7 @@ def confirm_policy(payload: PolicyPreviewResponse) -> PolicyRecord:
 async def upload_policy(file: UploadFile = File(...)) -> PolicyRecord:
     started = time.perf_counter()
     preview = await _extract_policy_preview(file)
+    usage = get_last_usage_metrics()
     record = _insert_policy(
         preview.filename,
         preview.page_count,
@@ -370,6 +389,7 @@ async def upload_policy(file: UploadFile = File(...)) -> PolicyRecord:
         latency_ms=latency_ms,
         confidence_score=1.0,
         decision_summary=f"קליטת פוליסה {record.policy_number} ({record.page_count} עמודים)",
+        usage=usage,
     )
     return record
 
@@ -413,6 +433,7 @@ async def ask_coverage_question(
         estimated_damage_ils=payload.estimated_damage_ils,
     )
     analysis = await answer_coverage_question(raw_text, payload.question)
+    usage = get_last_usage_metrics()
     latency_ms = int((time.perf_counter() - started) * 1000)
 
     summary = (
@@ -426,6 +447,7 @@ async def ask_coverage_question(
         latency_ms=latency_ms,
         confidence_score=analysis.confidence_score,
         decision_summary=summary,
+        usage=usage,
     )
 
     return CoverageAnswer(
@@ -448,6 +470,7 @@ async def triage_claim(payload: ClaimTriageRequest) -> ClaimTriageResult:
         estimated_damage_ils=payload.estimated_damage_ils,
     )
     classification = await classify_claim_triage(raw_text, payload)
+    usage = get_last_usage_metrics()
 
     final_decision = (
         TriageDecision.REJECTED_HARD_STOP
@@ -462,6 +485,7 @@ async def triage_claim(payload: ClaimTriageRequest) -> ClaimTriageResult:
         latency_ms=latency_ms,
         confidence_score=classification.confidence_score,
         decision_summary=f"final_decision={final_decision.value}",
+        usage=usage,
     )
 
     return ClaimTriageResult(
@@ -478,11 +502,43 @@ def get_audit_logs() -> list[dict[str, Any]]:
     with get_conn() as conn:
         rows = conn.execute(
             """
-            SELECT id, endpoint, policy_id, latency_ms, confidence_score, decision_summary, created_at
+            SELECT id, endpoint, policy_id, latency_ms, confidence_score, decision_summary,
+                   input_tokens, output_tokens, estimated_cost_usd, is_offline_fallback, created_at
             FROM audit_logs
             ORDER BY id DESC
             LIMIT 50;
             """
         ).fetchall()
-    return [dict(row) for row in rows]
+    results = []
+    for row in rows:
+        item = dict(row)
+        item["is_offline_fallback"] = bool(item.get("is_offline_fallback", 0))
+        results.append(item)
+    return results
+
+
+@app.get("/api/audit-logs/summary", response_model=AuditSummaryResponse)
+def get_audit_logs_summary() -> AuditSummaryResponse:
+    with get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total_requests,
+                COALESCE(SUM(input_tokens), 0) AS total_input_tokens,
+                COALESCE(SUM(output_tokens), 0) AS total_output_tokens,
+                COALESCE(SUM(estimated_cost_usd), 0.0) AS total_cost_usd,
+                COALESCE(AVG(latency_ms), 0.0) AS avg_latency_ms
+            FROM audit_logs;
+            """
+        ).fetchone()
+
+    total_requests = int(row["total_requests"]) if row else 0
+    return AuditSummaryResponse(
+        total_requests=total_requests,
+        total_input_tokens=int(row["total_input_tokens"]) if row else 0,
+        total_output_tokens=int(row["total_output_tokens"]) if row else 0,
+        total_cost_usd=round(float(row["total_cost_usd"]), 6) if row else 0.0,
+        avg_latency_ms=round(float(row["avg_latency_ms"]), 1) if row else 0.0,
+        estimated_hours_saved=round((total_requests * 12) / 60, 2),
+    )
 
