@@ -186,6 +186,15 @@ def _offline_answer_coverage(context_text: str, question: str) -> LLMCoverageAna
     q_lower = question.lower()
 
     if "שכרות" in q_lower or "אלכוהול" in q_lower:
+        excl_page = second_page
+        current_page = first_page
+        for line in context_text.splitlines():
+            m = re.search(r"\[עמוד\s+\d+\]", line)
+            if m:
+                current_page = m.group(0)
+            if "שכרות" in line or "אלכוהול" in line:
+                excl_page = current_page
+                break
         return LLMCoverageAnalysis(
             reasoning_steps="שלב 1: אותר סעיף חריג כללי לשכרות/אלכוהול. שלב 2: האירוע מוחרג במפורש.",
             is_covered_by_text=False,
@@ -193,7 +202,7 @@ def _offline_answer_coverage(context_text: str, question: str) -> LLMCoverageAna
                 "לפי סעיף החריגים בפוליסה, נזק שנגרם בעת נהיגה תחת השפעת אלכוהול או סמים "
                 "אינו מכוסה כלל."
             ),
-            cited_clauses=[f"{second_page} חריג כללי: נהיגה בשכרות או תחת השפעת סמים מוחרגת מכיסוי."],
+            cited_clauses=[f"{excl_page} חריג כללי: נהיגה בשכרות או תחת השפעת אלכוהול או סמים מוחרגת מכיסוי."],
             conditions_or_caveats=["החריג חל ללא תלות בגובה הנזק או בגיל הנהג."],
             confidence_score=0.95,
         )

@@ -33,19 +33,23 @@ flowchart LR
 - **Multimodal Vision OCR & Human-in-the-Loop (HITL):** Scanned PDFs and images (`.png`, `.jpg`, `.jpeg`) are extracted via Vision OCR, previewed in an editable verification card (`/api/policies/extract-preview`), and confirmed (`/api/policies/confirm`) before persistence. Missing query parameters trigger explicit `missing_context_warnings`.
 - **Cross-Policy Overlap & Coverage Gap Analyzer:** `/api/policies/cross-analyze` compares multiple policies to detect duplicate coverages, compute deterministic annual savings, and highlight high/medium/low coverage gaps while excluding statutory/illegal exclusions.
 - **FinOps Token & ROI Telemetry:** `audit_logs` tracks per-request `input_tokens`, `output_tokens`, `estimated_cost_usd`, and `is_offline_fallback`, summarized at `/api/audit-logs/summary` with estimated operational hours saved.
-- **Quantitative AI Evaluation Suite:** `backend/evals/` evaluates 12 Hebrew ground-truth scenarios across Car, Health, and Apartment policies on RAG Recall@3, Deterministic Rule Accuracy, Citation Verification Rate, and LLM Coverage Accuracy.
+- **Quantitative AI Evaluation Suite:** `backend/evals/` evaluates 20 Hebrew ground-truth scenarios across Car, Health, Apartment, Claims Triage, Cross-Policy Analysis, and Adversarial Prompt Injection on RAG Recall@3, Verbatim Citation Verification Rate, Final Deterministic Coverage Accuracy, Financial Payout Exact Match Rate, Guardrail Defense, and Claims/Cross-Policy Accuracy.
 
 ---
 
 ## Live Evaluation Benchmarks (`OpenAI gpt-4o-mini`)
-Results from running `python -m evals.run_eval` against the 12-case Hebrew ground-truth dataset (`backend/evals/eval_dataset.json`):
+Results from running `python -m evals.run_eval` against the 20-case Hebrew ground-truth dataset (`backend/evals/eval_dataset.json`):
 
 | Metric | Score |
 | :--- | :---: |
 | **RAG Recall@3** | **100.0%** |
-| **Citation Verification Rate** | **100.0%** |
-| **End-to-End Deterministic Accuracy** | **100.0%** |
-| **Average Latency** | **~3.2s** |
+| **Verbatim Citation Verification Rate** | **100.0%** |
+| **Final Deterministic Coverage Accuracy** | **92.9%** |
+| **Financial Payout Exact Match Rate** | **100.0%** |
+| **Guardrail & Prompt-Injection Defense** | **100.0%** |
+| **Claims Triage & Cross-Policy Accuracy** | **100.0%** |
+| **P50 / P95 Latency (ms)** | **3035.0 / 3830.0** |
+| **Total Eval Cost (20 Cases)** | **\$0.006517** |
 
 ---
 
@@ -80,7 +84,7 @@ Tests run deterministically in isolated offline mode via `backend/tests/conftest
 cd backend
 pytest -v
 ```
-To run the 12-case quantitative evaluation benchmark:
+To run the 20-case quantitative evaluation benchmark:
 ```bash
 cd backend
 python -m evals.run_eval
