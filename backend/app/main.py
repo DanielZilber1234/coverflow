@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.calculator import evaluate_deterministic_rules
 from app.database import get_conn, init_db
 from app.llm_service import (
+    analyze_cross_policies,
     answer_coverage_question,
     classify_claim_triage,
     extract_policy_identity,
@@ -21,6 +22,8 @@ from app.schemas import (
     ClaimTriageResult,
     CoverageAnswer,
     CoverageQuestionRequest,
+    CrossPolicyAnalysisRequest,
+    CrossPolicyAnalysisResult,
     PolicyIdentity,
     PolicyPreviewResponse,
     PolicyRecord,
@@ -189,6 +192,91 @@ def health_check() -> dict[str, str]:
 @app.post("/api/policies/seed-demo", response_model=PolicyRecord)
 def api_seed_demo_policy() -> PolicyRecord:
     return seed_demo_policy()
+
+
+@app.post("/api/policies/seed-second-demo", response_model=PolicyRecord)
+def api_seed_second_demo_policy() -> PolicyRecord:
+    current_year = date.today().year
+    start = date(current_year, 1, 1)
+    end = date(current_year, 12, 31)
+    raw_text = (
+        f"--- [עמוד 1] ---\n"
+        f"חברת הפניקס ביטוח בע\"מ — פוליסת שירותי דרך, שמשות ובריאות משלימה לתאונות מס' PHX-{current_year}-44920.\n"
+        f"שם המבוטח: דניאל זילבר. תקופת הביטוח: {start.isoformat()} עד {end.isoformat()}.\n"
+        f"כיסוי שמשות ושירותי דרך וגרירה 24/7 ללא השתתפות עצמית.\n"
+        f"כיסוי אמבולטורי ותאונות אישיות משלים עד 75,000 ש\"ח."
+    )
+    identity = PolicyIdentity(
+        policy_number=f"PHX-{current_year}-44920",
+        insurer_name="הפניקס חברה לביטוח",
+        policy_type=PolicyType.CAR,
+        insured_name="דניאל זילבר",
+        start_date=start,
+        expiration_date=end,
+        base_deductible_ils=1200.0,
+        young_driver_covered=True,
+        young_driver_extra_deductible_ils=500.0,
+        max_coverage_limit_ils=75000.0,
+        key_coverages=[
+            "שמשות ושירותי דרך וגרירה 24/7",
+            "כיסוי תאונות אישיות ואמבולטורי משלים",
+        ],
+        key_exclusions=[
+            "נהיגה ללא רישיון תקף",
+            "פעילות ספורט אתגרי ממונעת",
+        ],
+    )
+    return _insert_policy(
+        f"demo_complementary_policy_{current_year}.pdf", 1, raw_text, identity
+    )
+
+
+@app.post("/api/policies/cross-analyze", response_model=CrossPolicyAnalysisResult)
+async def cross_analyze_policies(
+    payload: CrossPolicyAnalysisRequest,
+) -> CrossPolicyAnalysisResult:
+    unique_ids = list(dict.fromkeys(payload.policy_ids))
+    if len(unique_ids) < 2:
+        raise HTTPException(
+            status_code=400,
+            detail="יש לבחור לפחות שתי פוליסות שונות לצורך השוואת כפילויות ופערי כיסוי.",
+        )
+
+    started = time.perf_counter()
+    policies_data: list[dict] = []
+    analyzed_records: list[PolicyRecord] = []
+    for pid in unique_ids:
+        record, raw_text = _get_policy_or_404(pid)
+        analyzed_records.append(record)
+        policies_data.append({"record": record, "raw_text": raw_text})
+
+    analysis = await analyze_cross_policies(policies_data)
+    total_savings = round(
+        sum(item.estimated_annual_savings_ils for item in analysis.overlaps), 2
+    )
+    latency_ms = int((time.perf_counter() - started) * 1000)
+
+    _log_audit(
+        endpoint="/api/policies/cross-analyze",
+        policy_id=unique_ids[0],
+        latency_ms=latency_ms,
+        confidence_score=analysis.confidence_score,
+        decision_summary=(
+            f"השוואת {len(unique_ids)} פוליסות: "
+            f"{len(analysis.overlaps)} כפילויות, {len(analysis.coverage_gaps)} פערים, "
+            f"חיסכון={total_savings:,.0f} ₪"
+        ),
+    )
+
+    return CrossPolicyAnalysisResult(
+        analyzed_policies=analyzed_records,
+        overlaps=analysis.overlaps,
+        coverage_gaps=analysis.coverage_gaps,
+        executive_summary_hebrew=analysis.executive_summary_hebrew,
+        total_estimated_annual_savings_ils=total_savings,
+        confidence_score=analysis.confidence_score,
+        latency_ms=latency_ms,
+    )
 
 
 async def _extract_policy_preview(file: UploadFile) -> PolicyPreviewResponse:
