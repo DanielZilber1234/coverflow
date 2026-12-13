@@ -45,6 +45,16 @@ class PolicyRecord(PolicyIdentity):
     page_count: int
 
 
+class PolicyPreviewResponse(BaseModel):
+    filename: str
+    page_count: int
+    raw_text: str
+    extracted_identity: PolicyIdentity
+
+
+PolicyPreviewRequest = PolicyPreviewResponse
+
+
 class CoverageQuestionRequest(BaseModel):
     question: str = Field(min_length=3, description="שאלת המבוטח בשפה חופשית")
     driver_age: Optional[int] = Field(default=None, ge=16, le=120)
@@ -67,6 +77,7 @@ class DeterministicFinancialBreakdown(BaseModel):
     calculated_deductible_ils: float
     estimated_insurer_payout_ils: float
     calculation_notes: list[str]
+    missing_context_warnings: list[str] = Field(default_factory=list)
 
 
 class CoverageAnswer(BaseModel):

@@ -9,8 +9,19 @@ import {
   Sparkles,
   Upload,
 } from "lucide-react";
-import { askCoverageQuestion, seedDemoPolicy, uploadPolicyPdf } from "../api";
-import type { CoverageAnswer, PolicyRecord } from "../types";
+import {
+  askCoverageQuestion,
+  confirmPolicy,
+  extractPolicyPreview,
+  seedDemoPolicy,
+} from "../api";
+import type {
+  CoverageAnswer,
+  PolicyIdentity,
+  PolicyPreviewResponse,
+  PolicyRecord,
+  PolicyType,
+} from "../types";
 
 interface PolicyAssistantTabProps {
   policies: PolicyRecord[];
@@ -61,6 +72,7 @@ export function PolicyAssistantTab({
   );
 
   const [answer, setAnswer] = useState<CoverageAnswer | null>(null);
+  const [previewData, setPreviewData] = useState<PolicyPreviewResponse | null>(null);
   const [loadingAsk, setLoadingAsk] = useState(false);
   const [loadingAction, setLoadingAction] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -84,16 +96,49 @@ export function PolicyAssistantTab({
     setError(null);
     setLoadingAction(true);
     try {
-      const created = await uploadPolicyPdf(file);
-      await onPoliciesUpdated(created.id);
+      const preview = await extractPolicyPreview(file);
+      setPreviewData(preview);
       setAnswer(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "שגיאה בהעלאת קובץ PDF");
+      setError(err instanceof Error ? err.message : "שגיאה בחילוץ נתוני הקובץ");
     } finally {
       setLoadingAction(false);
       if (fileInputRef.current) {
         fileInputRef.current.value = "";
       }
+    }
+  }
+
+  function updatePreviewField<K extends keyof PolicyIdentity>(
+    field: K,
+    value: PolicyIdentity[K]
+  ) {
+    setPreviewData((prev) =>
+      prev
+        ? {
+            ...prev,
+            extracted_identity: {
+              ...prev.extracted_identity,
+              [field]: value,
+            },
+          }
+        : null
+    );
+  }
+
+  async function handleConfirmPreview(e: React.FormEvent) {
+    e.preventDefault();
+    if (!previewData) return;
+    setError(null);
+    setLoadingAction(true);
+    try {
+      const saved = await confirmPolicy(previewData);
+      setPreviewData(null);
+      await onPoliciesUpdated(saved.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "שגיאה בשמירת הפוליסה");
+    } finally {
+      setLoadingAction(false);
     }
   }
 
@@ -188,6 +233,204 @@ export function PolicyAssistantTab({
           </div>
         )}
       </div>
+
+      {/* HITL Policy Verification Card */}
+      {previewData && (
+        <form
+          onSubmit={handleConfirmPreview}
+          className="rounded-2xl border-2 border-indigo-300 bg-indigo-50/40 p-6 shadow-sm"
+        >
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200 pb-3">
+            <div>
+              <h3 className="text-base font-bold text-indigo-950">
+                אימות נתוני פוליסה לפני שמירה (Human-in-the-Loop)
+              </h3>
+              <p className="text-xs text-indigo-700">
+                קובץ: {previewData.filename} ({previewData.page_count} עמודים) — בדוק ועדכן
+                שדות במידת הצורך לפני השמירה למסד הנתונים.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                מספר פוליסה
+              </label>
+              <input
+                type="text"
+                required
+                value={previewData.extracted_identity.policy_number}
+                onChange={(e) => updatePreviewField("policy_number", e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                חברת ביטוח
+              </label>
+              <input
+                type="text"
+                required
+                value={previewData.extracted_identity.insurer_name}
+                onChange={(e) => updatePreviewField("insurer_name", e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                סוג פוליסה
+              </label>
+              <select
+                value={previewData.extracted_identity.policy_type}
+                onChange={(e) =>
+                  updatePreviewField("policy_type", e.target.value as PolicyType)
+                }
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="car">רכב (car)</option>
+                <option value="apartment">דירה (apartment)</option>
+                <option value="health">בריאות (health)</option>
+                <option value="other">אחר (other)</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                תאריך תחילה
+              </label>
+              <input
+                type="date"
+                required
+                value={previewData.extracted_identity.start_date}
+                onChange={(e) => updatePreviewField("start_date", e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                תאריך סיום
+              </label>
+              <input
+                type="date"
+                required
+                value={previewData.extracted_identity.expiration_date}
+                onChange={(e) => updatePreviewField("expiration_date", e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                השתתפות עצמית בסיסית (₪)
+              </label>
+              <input
+                type="number"
+                min={0}
+                required
+                value={previewData.extracted_identity.base_deductible_ils}
+                onChange={(e) =>
+                  updatePreviewField("base_deductible_ils", Number(e.target.value))
+                }
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                תקרת כיסוי מקסימלית (₪)
+              </label>
+              <input
+                type="number"
+                min={0}
+                required
+                value={previewData.extracted_identity.max_coverage_limit_ils}
+                onChange={(e) =>
+                  updatePreviewField("max_coverage_limit_ils", Number(e.target.value))
+                }
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                תוספת נהג צעיר (₪)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={previewData.extracted_identity.young_driver_extra_deductible_ils}
+                onChange={(e) =>
+                  updatePreviewField(
+                    "young_driver_extra_deductible_ils",
+                    Number(e.target.value)
+                  )
+                }
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="flex items-end pb-2">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={previewData.extracted_identity.young_driver_covered}
+                  onChange={(e) =>
+                    updatePreviewField("young_driver_covered", e.target.checked)
+                  }
+                  className="accent-indigo-600"
+                />
+                כיסוי לנהג צעיר (&lt; 24)
+              </label>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                תקופת אכשרה (ימים, בריאות)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={previewData.extracted_identity.waiting_period_days ?? 0}
+                onChange={(e) =>
+                  updatePreviewField("waiting_period_days", Number(e.target.value))
+                }
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                השתתפות עצמית נזקי צנרת (₪, דירה)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={previewData.extracted_identity.water_damage_deductible_ils ?? ""}
+                onChange={(e) =>
+                  updatePreviewField(
+                    "water_damage_deductible_ils",
+                    e.target.value === "" ? null : Number(e.target.value)
+                  )
+                }
+                placeholder="אופציונלי"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="mt-5 flex justify-end gap-2.5">
+            <button
+              type="button"
+              onClick={() => setPreviewData(null)}
+              className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              בטל
+            </button>
+            <button
+              type="submit"
+              disabled={loadingAction}
+              className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              {loadingAction && <Loader2 className="h-4 w-4 animate-spin" />}
+              אשר ושמור פוליסה
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* Policy Identity Card */}
       {selectedPolicy && (
@@ -489,6 +732,21 @@ export function PolicyAssistantTab({
                 <span>הפוליסה בתוקף ועומדת בכללי הזכאות הדטרמיניסטיים</span>
               </div>
             )}
+
+            {answer.financials.missing_context_warnings &&
+              answer.financials.missing_context_warnings.length > 0 && (
+                <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-900">
+                  <div className="mb-1 flex items-center gap-1.5 font-bold">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                    <span>הנחות חישוב ופרמטרים חסרים:</span>
+                  </div>
+                  <ul className="list-inside list-disc space-y-1">
+                    {answer.financials.missing_context_warnings.map((w, idx) => (
+                      <li key={idx}>{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
             <div className="mb-4 grid grid-cols-2 gap-3">
               <div className="rounded-xl bg-slate-50 p-4">

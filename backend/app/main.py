@@ -22,6 +22,7 @@ from app.schemas import (
     CoverageAnswer,
     CoverageQuestionRequest,
     PolicyIdentity,
+    PolicyPreviewResponse,
     PolicyRecord,
     PolicyType,
     TriageDecision,
@@ -190,8 +191,8 @@ def api_seed_demo_policy() -> PolicyRecord:
     return seed_demo_policy()
 
 
-@app.post("/api/policies/upload", response_model=PolicyRecord)
-async def upload_policy(file: UploadFile = File(...)) -> PolicyRecord:
+async def _extract_policy_preview(file: UploadFile) -> PolicyPreviewResponse:
+    """Validate uploaded PDF/image, extract text (with Vision OCR fallback), and extract identity."""
     filename = file.filename or "policy.pdf"
     lower_name = filename.lower()
     image_mime_map = {
@@ -207,7 +208,6 @@ async def upload_policy(file: UploadFile = File(...)) -> PolicyRecord:
             detail="ניתן להעלות קבצים בפורמט PDF או תמונה (.pdf, .png, .jpg, .jpeg) בלבד.",
         )
 
-    started = time.perf_counter()
     file_bytes = await file.read()
     if not file_bytes:
         raise HTTPException(status_code=422, detail="הקובץ שהועלה ריק.")
@@ -230,7 +230,50 @@ async def upload_policy(file: UploadFile = File(...)) -> PolicyRecord:
             raw_text = pdf_info["text"]
 
     identity = await extract_policy_identity(raw_text)
-    record = _insert_policy(filename, page_count, raw_text, identity)
+    return PolicyPreviewResponse(
+        filename=filename,
+        page_count=page_count,
+        raw_text=raw_text,
+        extracted_identity=identity,
+    )
+
+
+@app.post("/api/policies/extract-preview", response_model=PolicyPreviewResponse)
+async def extract_policy_preview(file: UploadFile = File(...)) -> PolicyPreviewResponse:
+    return await _extract_policy_preview(file)
+
+
+@app.post("/api/policies/confirm", response_model=PolicyRecord)
+def confirm_policy(payload: PolicyPreviewResponse) -> PolicyRecord:
+    started = time.perf_counter()
+    record = _insert_policy(
+        payload.filename,
+        payload.page_count,
+        payload.raw_text,
+        payload.extracted_identity,
+    )
+    latency_ms = int((time.perf_counter() - started) * 1000)
+
+    _log_audit(
+        endpoint="/api/policies/confirm",
+        policy_id=record.id,
+        latency_ms=latency_ms,
+        confidence_score=1.0,
+        decision_summary=f"אישור ושמירת פוליסה {record.policy_number} ({record.page_count} עמודים)",
+    )
+    return record
+
+
+@app.post("/api/policies/upload", response_model=PolicyRecord)
+async def upload_policy(file: UploadFile = File(...)) -> PolicyRecord:
+    started = time.perf_counter()
+    preview = await _extract_policy_preview(file)
+    record = _insert_policy(
+        preview.filename,
+        preview.page_count,
+        preview.raw_text,
+        preview.extracted_identity,
+    )
     latency_ms = int((time.perf_counter() - started) * 1000)
 
     _log_audit(
@@ -238,7 +281,7 @@ async def upload_policy(file: UploadFile = File(...)) -> PolicyRecord:
         policy_id=record.id,
         latency_ms=latency_ms,
         confidence_score=1.0,
-        decision_summary=f"קליטת פוליסה {record.policy_number} ({page_count} עמודים)",
+        decision_summary=f"קליטת פוליסה {record.policy_number} ({record.page_count} עמודים)",
     )
     return record
 
