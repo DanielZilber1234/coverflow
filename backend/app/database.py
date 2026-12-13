@@ -48,8 +48,27 @@ def init_db() -> None:
                 latency_ms INTEGER NOT NULL,
                 confidence_score REAL,
                 decision_summary TEXT,
+                input_tokens INTEGER DEFAULT 0,
+                output_tokens INTEGER DEFAULT 0,
+                estimated_cost_usd REAL DEFAULT 0.0,
+                is_offline_fallback INTEGER DEFAULT 0,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
             """
         )
+        existing_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(audit_logs);").fetchall()
+        }
+        migrations = {
+            "input_tokens": "INTEGER DEFAULT 0",
+            "output_tokens": "INTEGER DEFAULT 0",
+            "estimated_cost_usd": "REAL DEFAULT 0.0",
+            "is_offline_fallback": "INTEGER DEFAULT 0",
+        }
+        for col_name, col_def in migrations.items():
+            if col_name not in existing_cols:
+                conn.execute(
+                    f"ALTER TABLE audit_logs ADD COLUMN {col_name} {col_def};"
+                )
 
