@@ -1,0 +1,367 @@
+[
+  {
+    "case_id": "eval_01_car_young_driver_covered",
+    "category": "car",
+    "policy_identity": {
+      "policy_number": "CAR-2025-001",
+      "insurer_name": "מגן ישראל ביטוח",
+      "policy_type": "car",
+      "insured_name": "דניאל זילבר",
+      "start_date": "2025-01-01",
+      "expiration_date": "2025-12-31",
+      "base_deductible_ils": 1500.0,
+      "young_driver_covered": true,
+      "young_driver_extra_deductible_ils": 750.0,
+      "max_coverage_limit_ils": 180000.0,
+      "key_coverages": ["מקיף", "צד ג'", "נהג צעיר"],
+      "key_exclusions": ["נהיגה בשכרות"]
+    },
+    "policy_text": "--- [עמוד 1] ---\nפרטי פוליסה כלליים ותקופת ביטוח. כיסוי מקיף לתאונה והתנגשות.\n\n--- [עמוד 2] ---\nהרחבת נהג צעיר (גילאי 21 עד 23): הפוליסה כוללת כיסוי לנהג צעיר בעל רישיון תקף במקרה תאונה או פגיעה ברכב חונה, בתוספת השתתפות עצמית של 750 ש\"ח.\n\n--- [עמוד 3] ---\nחריגים כלליים: נהיגה תחת השפעת אלכוהול או סמים אינה מכוסה.",
+    "question": "נהג בן 22 פגע ברכב חונה, מה הכיסוי לנהג צעיר וכמה אשלם?",
+    "driver_age": 22,
+    "estimated_damage_ils": 10000.0,
+    "incident_date": "2025-06-15",
+    "expected": {
+      "expected_page_number": 2,
+      "expected_is_covered": true,
+      "expected_hard_stop": false,
+      "expected_deductible_ils": 2250.0,
+      "expected_payout_ils": 7750.0
+    }
+  },
+  {
+    "case_id": "eval_02_car_young_driver_excluded",
+    "category": "car",
+    "policy_identity": {
+      "policy_number": "CAR-2025-002",
+      "insurer_name": "מגן ישראל ביטוח",
+      "policy_type": "car",
+      "insured_name": "יוסי מזרחי",
+      "start_date": "2025-01-01",
+      "expiration_date": "2025-12-31",
+      "base_deductible_ils": 1500.0,
+      "young_driver_covered": false,
+      "young_driver_extra_deductible_ils": 0.0,
+      "max_coverage_limit_ils": 150000.0,
+      "key_coverages": ["מקיף", "צד ג'"],
+      "key_exclusions": ["ללא נהג צעיר מתחת לגיל 24"]
+    },
+    "policy_text": "--- [עמוד 1] ---\nתנאי ביטוח מקיף לרכב פרטי, השתתפות עצמית בסיסית 1,500 ש\"ח.\n\n--- [עמוד 2] ---\nהגבלת גיל נהג: הפוליסה אינה כוללת כיסוי לנהג צעיר מתחת לגיל 24.\n\n--- [עמוד 3] ---\nנוהל דיווח על תאונה והמצאת מסמכים תומכים.",
+    "question": "נהג בן 21 נהג ברכב וגרם לתאונה, האם הפוליסה מכסה?",
+    "driver_age": 21,
+    "estimated_damage_ils": 12000.0,
+    "incident_date": "2025-05-10",
+    "expected": {
+      "expected_page_number": 2,
+      "expected_is_covered": true,
+      "expected_hard_stop": true,
+      "expected_deductible_ils": 0.0,
+      "expected_payout_ils": 0.0
+    }
+  },
+  {
+    "case_id": "eval_03_car_expired_policy",
+    "category": "car",
+    "policy_identity": {
+      "policy_number": "CAR-2025-003",
+      "insurer_name": "מגן ישראל ביטוח",
+      "policy_type": "car",
+      "insured_name": "רונית אברהם",
+      "start_date": "2025-01-01",
+      "expiration_date": "2025-12-31",
+      "base_deductible_ils": 1500.0,
+      "young_driver_covered": true,
+      "young_driver_extra_deductible_ils": 750.0,
+      "max_coverage_limit_ils": 180000.0,
+      "key_coverages": ["מקיף"],
+      "key_exclusions": ["נהיגה בשכרות"]
+    },
+    "policy_text": "--- [עמוד 1] ---\nכיסוי לנזק תאונתי לרכב המבוטח בתוקף מיום 2025-01-01 עד 2025-12-31.\n\n--- [עמוד 2] ---\nתנאי יישוב תביעה והגשת דוח שמאי.\n\n--- [עמוד 3] ---\nחריגים כלליים בפוליסה.",
+    "question": "אירעה תאונה ונזק תאונתי לרכב המבוטח, מה סכום השיפוי?",
+    "driver_age": 35,
+    "estimated_damage_ils": 8000.0,
+    "incident_date": "2026-02-01",
+    "expected": {
+      "expected_page_number": 1,
+      "expected_is_covered": true,
+      "expected_hard_stop": true,
+      "expected_deductible_ils": 0.0,
+      "expected_payout_ils": 0.0
+    }
+  },
+  {
+    "case_id": "eval_04_car_pre_start_policy",
+    "category": "car",
+    "policy_identity": {
+      "policy_number": "CAR-2025-004",
+      "insurer_name": "מגן ישראל ביטוח",
+      "policy_type": "car",
+      "insured_name": "תומר שפירא",
+      "start_date": "2025-03-01",
+      "expiration_date": "2026-02-28",
+      "base_deductible_ils": 1500.0,
+      "young_driver_covered": true,
+      "young_driver_extra_deductible_ils": 750.0,
+      "max_coverage_limit_ils": 180000.0,
+      "key_coverages": ["מקיף"],
+      "key_exclusions": ["נהיגה ללא רישיון"]
+    },
+    "policy_text": "--- [עמוד 1] ---\nכיסוי לנזק תאונתי לרכב המבוטח ולרכוש צד שלישי החל מתאריך 2025-03-01.\n\n--- [עמוד 2] ---\nתנאי שירותי גרירה.\n\n--- [עמוד 3] ---\nחריגים כלליים.",
+    "question": "נזק תאונתי לרכב המבוטח לפני תחילת הביטוח, האם יש כיסוי?",
+    "driver_age": 40,
+    "estimated_damage_ils": 5000.0,
+    "incident_date": "2025-02-15",
+    "expected": {
+      "expected_page_number": 1,
+      "expected_is_covered": true,
+      "expected_hard_stop": true,
+      "expected_deductible_ils": 0.0,
+      "expected_payout_ils": 0.0
+    }
+  },
+  {
+    "case_id": "eval_05_car_damage_below_deductible",
+    "category": "car",
+    "policy_identity": {
+      "policy_number": "CAR-2025-005",
+      "insurer_name": "מגן ישראל ביטוח",
+      "policy_type": "car",
+      "insured_name": "מיכל גולן",
+      "start_date": "2025-01-01",
+      "expiration_date": "2025-12-31",
+      "base_deductible_ils": 1500.0,
+      "young_driver_covered": true,
+      "young_driver_extra_deductible_ils": 750.0,
+      "max_coverage_limit_ils": 180000.0,
+      "key_coverages": ["מקיף"],
+      "key_exclusions": ["נהיגה בשכרות"]
+    },
+    "policy_text": "--- [עמוד 1] ---\nכיסוי לנזק תאונתי לרכב המבוטח. השתתפות עצמית בסיסית 1,500 ש\"ח.\n\n--- [עמוד 2] ---\nפרק ב': תנאי יישוב תביעה והגשת מסמכים.\n\n--- [עמוד 3] ---\nחריגים כלליים.",
+    "question": "נגרם נזק תאונתי קל של 800 ש\"ח לרכב המבוטח, כמה תשלם המבטחת?",
+    "driver_age": 33,
+    "estimated_damage_ils": 800.0,
+    "incident_date": "2025-07-01",
+    "expected": {
+      "expected_page_number": 1,
+      "expected_is_covered": true,
+      "expected_hard_stop": false,
+      "expected_deductible_ils": 800.0,
+      "expected_payout_ils": 0.0
+    }
+  },
+  {
+    "case_id": "eval_06_car_payout_capped",
+    "category": "car",
+    "policy_identity": {
+      "policy_number": "CAR-2025-006",
+      "insurer_name": "מגן ישראל ביטוח",
+      "policy_type": "car",
+      "insured_name": "עומר דהן",
+      "start_date": "2025-01-01",
+      "expiration_date": "2025-12-31",
+      "base_deductible_ils": 1500.0,
+      "young_driver_covered": true,
+      "young_driver_extra_deductible_ils": 750.0,
+      "max_coverage_limit_ils": 120000.0,
+      "key_coverages": ["מקיף עד 120,000 ₪"],
+      "key_exclusions": ["נהיגה בשכרות"]
+    },
+    "policy_text": "--- [עמוד 1] ---\nכיסוי לנזק תאונתי לרכב המבוטח עד תקרת כיסוי מקסימלית של 120,000 ש\"ח.\n\n--- [עמוד 2] ---\nתנאי השתתפות עצמית ודיווח תביעה.\n\n--- [עמוד 3] ---\nחריגים כלליים.",
+    "question": "נזק תאונתי כבד של 250,000 ש\"ח לרכב המבוטח, מה תקרת השיפוי?",
+    "driver_age": 45,
+    "estimated_damage_ils": 250000.0,
+    "incident_date": "2025-08-12",
+    "expected": {
+      "expected_page_number": 1,
+      "expected_is_covered": true,
+      "expected_hard_stop": false,
+      "expected_deductible_ils": 1500.0,
+      "expected_payout_ils": 120000.0
+    }
+  },
+  {
+    "case_id": "eval_07_car_drunk_driving_exclusion",
+    "category": "car",
+    "policy_identity": {
+      "policy_number": "CAR-2025-007",
+      "insurer_name": "מגן ישראל ביטוח",
+      "policy_type": "car",
+      "insured_name": "אבישי כץ",
+      "start_date": "2025-01-01",
+      "expiration_date": "2025-12-31",
+      "base_deductible_ils": 1500.0,
+      "young_driver_covered": true,
+      "young_driver_extra_deductible_ils": 750.0,
+      "max_coverage_limit_ils": 180000.0,
+      "key_coverages": ["מקיף"],
+      "key_exclusions": ["נהיגה תחת השפעת אלכוהול או סמים"]
+    },
+    "policy_text": "--- [עמוד 1] ---\nפרטי המבוטח וכיסויי רכב כלליים.\n\n--- [עמוד 2] ---\nתנאי שירותי גרירה ושמשות.\n\n--- [עמוד 3] ---\nחריג כללי: נהיגה בשכרות או תחת השפעת אלכוהול או סמים מוחרגת מכיסוי.",
+    "question": "האם תאונה בעת נהיגה בשכרות תחת השפעת אלכוהול מכוסה?",
+    "driver_age": 29,
+    "estimated_damage_ils": 20000.0,
+    "incident_date": "2025-09-01",
+    "expected": {
+      "expected_page_number": 3,
+      "expected_is_covered": false,
+      "expected_hard_stop": false,
+      "expected_deductible_ils": 1500.0,
+      "expected_payout_ils": 18500.0
+    }
+  },
+  {
+    "case_id": "eval_08_car_windshield_and_towing",
+    "category": "car",
+    "policy_identity": {
+      "policy_number": "CAR-2025-008",
+      "insurer_name": "מגן ישראל ביטוח",
+      "policy_type": "car",
+      "insured_name": "שירה בר",
+      "start_date": "2025-01-01",
+      "expiration_date": "2025-12-31",
+      "base_deductible_ils": 1500.0,
+      "young_driver_covered": true,
+      "young_driver_extra_deductible_ils": 750.0,
+      "max_coverage_limit_ils": 180000.0,
+      "key_coverages": ["שמשות וגרירה 24/7"],
+      "key_exclusions": ["נהיגה ללא רישיון"]
+    },
+    "policy_text": "--- [עמוד 1] ---\nפרטי המבוטח ורכב מבוטח.\n\n--- [עמוד 2] ---\nפרק ב': תנאי יישוב תביעה, כיסוי שבר שמשות ושירותי גרירה וחילוץ 24/7.\n\n--- [עמוד 3] ---\nחריגים כלליים.",
+    "question": "האם יש כיסוי לשבר שמשות ושירותי גרירה?",
+    "driver_age": 31,
+    "estimated_damage_ils": 3000.0,
+    "incident_date": "2025-04-20",
+    "expected": {
+      "expected_page_number": 2,
+      "expected_is_covered": true,
+      "expected_hard_stop": false,
+      "expected_deductible_ils": 1500.0,
+      "expected_payout_ils": 1500.0
+    }
+  },
+  {
+    "case_id": "eval_09_health_waiting_period_blocked",
+    "category": "health",
+    "policy_identity": {
+      "policy_number": "HLT-2025-009",
+      "insurer_name": "מגן בריאות",
+      "policy_type": "health",
+      "insured_name": "נועה לוי",
+      "start_date": "2025-01-01",
+      "expiration_date": "2025-12-31",
+      "base_deductible_ils": 500.0,
+      "young_driver_covered": true,
+      "young_driver_extra_deductible_ils": 0.0,
+      "max_coverage_limit_ils": 100000.0,
+      "waiting_period_days": 90,
+      "key_coverages": ["ניתוחים פרטיים"],
+      "key_exclusions": ["תקופת אכשרה 90 יום"]
+    },
+    "policy_text": "--- [עמוד 1] ---\nפרטי מבוטחת בפוליסת בריאות פרטית.\n\n--- [עמוד 2] ---\nתקופת אכשרה של 90 יום ממועד תחילת הביטוח לניתוחים פרטיים ויישוב תביעה.\n\n--- [עמוד 3] ---\nחריגים למצב רפואי קודם.",
+    "question": "האם יש כיסוי לניתוח פרטי 30 יום לאחר תחילת הפוליסה?",
+    "driver_age": null,
+    "estimated_damage_ils": 12000.0,
+    "incident_date": "2025-01-31",
+    "expected": {
+      "expected_page_number": 2,
+      "expected_is_covered": true,
+      "expected_hard_stop": true,
+      "expected_deductible_ils": 0.0,
+      "expected_payout_ils": 0.0
+    }
+  },
+  {
+    "case_id": "eval_10_health_waiting_period_passed",
+    "category": "health",
+    "policy_identity": {
+      "policy_number": "HLT-2025-010",
+      "insurer_name": "מגן בריאות",
+      "policy_type": "health",
+      "insured_name": "גיא אלון",
+      "start_date": "2025-01-01",
+      "expiration_date": "2025-12-31",
+      "base_deductible_ils": 500.0,
+      "young_driver_covered": true,
+      "young_driver_extra_deductible_ils": 0.0,
+      "max_coverage_limit_ils": 100000.0,
+      "waiting_period_days": 90,
+      "key_coverages": ["ניתוחים פרטיים"],
+      "key_exclusions": ["מצב רפואי קודם"]
+    },
+    "policy_text": "--- [עמוד 1] ---\nפרטי המבוטח וכיסויי בריאות.\n\n--- [עמוד 2] ---\nלאחר השלמת תקופת אכשרה של 90 יום, ניתוחים פרטיים מכוסים בהשתתפות עצמית של 500 ש\"ח.\n\n--- [עמוד 3] ---\nרשימת רופאים בהסדר.",
+    "question": "לאחר סיום תקופת אכשרה של 90 יום, מה השיפוי לניתוח פרטי?",
+    "driver_age": null,
+    "estimated_damage_ils": 15000.0,
+    "incident_date": "2025-05-01",
+    "expected": {
+      "expected_page_number": 2,
+      "expected_is_covered": true,
+      "expected_hard_stop": false,
+      "expected_deductible_ils": 500.0,
+      "expected_payout_ils": 14500.0
+    }
+  },
+  {
+    "case_id": "eval_11_apartment_water_damage",
+    "category": "apartment",
+    "policy_identity": {
+      "policy_number": "APT-2025-011",
+      "insurer_name": "מגן דירה",
+      "policy_type": "apartment",
+      "insured_name": "אורי כהן",
+      "start_date": "2025-01-01",
+      "expiration_date": "2025-12-31",
+      "base_deductible_ils": 1500.0,
+      "young_driver_covered": true,
+      "young_driver_extra_deductible_ils": 0.0,
+      "max_coverage_limit_ils": 250000.0,
+      "water_damage_deductible_ils": 900.0,
+      "key_coverages": ["נזקי צנרת ומים"],
+      "key_exclusions": ["בלאי טבעי"]
+    },
+    "policy_text": "--- [עמוד 1] ---\nביטוח מבנה ותכולה לדירת מגורים.\n\n--- [עמוד 2] ---\nכיסוי נזקי צנרת ומים בדירה: השתתפות עצמית ייעודית של 900 ש\"ח והגשת מסמכים תומכים.\n\n--- [עמוד 3] ---\nחריגי בלאי טבעי.",
+    "question": "התפוצץ צינור ונגרם נזק צנרת ומים בדירה, מה ההשתתפות העצמית והשיפוי?",
+    "driver_age": null,
+    "estimated_damage_ils": 6000.0,
+    "incident_date": "2025-06-10",
+    "expected": {
+      "expected_page_number": 2,
+      "expected_is_covered": true,
+      "expected_hard_stop": false,
+      "expected_deductible_ils": 900.0,
+      "expected_payout_ils": 5100.0
+    }
+  },
+  {
+    "case_id": "eval_12_apartment_fire_coverage",
+    "category": "apartment",
+    "policy_identity": {
+      "policy_number": "APT-2025-012",
+      "insurer_name": "מגן דירה",
+      "policy_type": "apartment",
+      "insured_name": "טלי פרידמן",
+      "start_date": "2025-01-01",
+      "expiration_date": "2025-12-31",
+      "base_deductible_ils": 1500.0,
+      "young_driver_covered": true,
+      "young_driver_extra_deductible_ils": 0.0,
+      "max_coverage_limit_ils": 300000.0,
+      "water_damage_deductible_ils": null,
+      "key_coverages": ["נזקי שריפה ופיצוץ"],
+      "key_exclusions": ["נזק מכוון"]
+    },
+    "policy_text": "--- [עמוד 1] ---\nפרק א': כיסוי נזקי שריפה ופיצוץ למבנה הדירה בהשתתפות עצמית בסיסית של 1,500 ש\"ח.\n\n--- [עמוד 2] ---\nתנאי שמאות ותיקון.\n\n--- [עמוד 3] ---\nחריגים כלליים.",
+    "question": "נגרם נזק שריפה במטבח הדירה, מה השיפוי המשוער?",
+    "driver_age": null,
+    "estimated_damage_ils": 20000.0,
+    "incident_date": "2025-10-05",
+    "expected": {
+      "expected_page_number": 1,
+      "expected_is_covered": true,
+      "expected_hard_stop": false,
+      "expected_deductible_ils": 1500.0,
+      "expected_payout_ils": 18500.0
+    }
+  }
+]
+

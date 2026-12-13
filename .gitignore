@@ -13,3 +13,6 @@ __pycache__/
 node_modules/
 dist/
 
+# Evaluation Reports
+latest_eval_report.json
+
