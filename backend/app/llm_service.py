@@ -5,7 +5,10 @@ from typing import Optional
 
 from google import genai
 from google.genai import types
+from pydantic import BaseModel, Field
 
+from app.citation_verifier import verify_citations
+from app.rag_service import retrieve_relevant_chunks
 from app.schemas import (
     ClaimTriageRequest,
     LLMClaimClassification,
@@ -17,6 +20,14 @@ from app.schemas import (
 
 MODEL_NAME = "gemini-2.5-flash"
 _PLACEHOLDER_KEY = "your_gemini_api_key_here"
+
+
+class _LLMCoverageSchema(BaseModel):
+    is_covered_by_text: bool = Field(description="האם האירוע מכוסה לפי נוסח הפוליסה")
+    plain_hebrew_explanation: str = Field(description="הסבר ברור ותמציתי בעברית למבוטח")
+    cited_clauses: list[str] = Field(description="ציטוטים מדויקים ומספרי עמודים מהפוליסה")
+    conditions_or_caveats: list[str] = Field(description="תנאים מקדימים או סייגים רלוונטיים")
+    confidence_score: float = Field(ge=0.0, le=1.0)
 
 
 def _get_client() -> Optional[genai.Client]:
@@ -35,6 +46,13 @@ def _extract_page_markers(policy_text: str) -> list[str]:
         if p not in seen:
             seen.append(p)
     return seen or ["[עמוד 1]"]
+
+
+def _format_chunks_for_prompt(chunks: list[dict], fallback_text: str) -> str:
+    """Format retrieved RAG chunks with their [עמוד X] markers."""
+    if not chunks:
+        return fallback_text
+    return "\n\n".join(f"--- {c['page_tag']} ---\n{c['text']}" for c in chunks)
 
 
 def _offline_extract_policy_identity(policy_text: str) -> PolicyIdentity:
@@ -65,9 +83,9 @@ def _offline_extract_policy_identity(policy_text: str) -> PolicyIdentity:
     )
 
 
-def _offline_answer_coverage(policy_text: str, question: str) -> LLMCoverageAnalysis:
-    """Grounded Hebrew fallback answer citing actual page markers from policy_text."""
-    markers = _extract_page_markers(policy_text)
+def _offline_answer_coverage(context_text: str, question: str) -> LLMCoverageAnalysis:
+    """Grounded Hebrew fallback answer citing actual page markers from retrieved chunks."""
+    markers = _extract_page_markers(context_text)
     first_page = markers[0]
     second_page = markers[1] if len(markers) > 1 else first_page
     q_lower = question.lower()
@@ -120,9 +138,9 @@ def _offline_answer_coverage(policy_text: str, question: str) -> LLMCoverageAnal
     )
 
 
-def _offline_classify_claim(policy_text: str, claim: ClaimTriageRequest) -> LLMClaimClassification:
+def _offline_classify_claim(context_text: str, claim: ClaimTriageRequest) -> LLMClaimClassification:
     """Realistic Hebrew triage classification fallback when GEMINI_API_KEY is absent."""
-    markers = _extract_page_markers(policy_text)
+    markers = _extract_page_markers(context_text)
     cite_page = markers[0]
     desc = claim.incident_description
 
@@ -211,41 +229,51 @@ def extract_policy_identity(policy_text: str) -> PolicyIdentity:
 
 
 def answer_coverage_question(policy_text: str, question: str) -> LLMCoverageAnalysis:
-    """Answer a coverage question strictly grounded in policy_text with [עמוד X] citations."""
+    """Answer a coverage question using RAG chunks and verify [עמוד X] citations."""
+    chunks = retrieve_relevant_chunks(policy_text, question, top_k=5)
+    context_text = _format_chunks_for_prompt(chunks, policy_text)
+
     client = _get_client()
     if client is None:
-        return _offline_answer_coverage(policy_text, question)
+        analysis = _offline_answer_coverage(context_text, question)
+    else:
+        prompt = (
+            "אתה עוזר ביטוח ישראלי. ענה על שאלת המבוטח אך ורק על בסיס הקטעים הרלוונטיים מהפוליסה שלהלן. "
+            "חובה לצטט מספרי עמודים מדויקים בפורמט [עמוד X] מתוך הקטעים. "
+            "אם הכיסוי אינו מופיע בקטעים, ציין זאת במפורש.\n\n"
+            f"קטעים רלוונטיים מהפוליסה:\n{context_text}\n\n"
+            f"שאלת המבוטח: {question}"
+        )
+        response = client.models.generate_content(
+            model=MODEL_NAME,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=_LLMCoverageSchema,
+                temperature=0.1,
+            ),
+        )
+        parsed = _LLMCoverageSchema.model_validate_json(response.text)
+        analysis = LLMCoverageAnalysis(**parsed.model_dump())
 
-    prompt = (
-        "אתה עוזר ביטוח ישראלי. ענה על שאלת המבוטח אך ורק על בסיס טקסט הפוליסה שלהלן. "
-        "חובה לצטט מספרי עמודים מדויקים בפורמט [עמוד X] מתוך הטקסט. "
-        "אם הכיסוי אינו מופיע בפוליסה, ציין זאת במפורש.\n\n"
-        f"טקסט הפוליסה:\n{policy_text}\n\n"
-        f"שאלת המבוטח: {question}"
-    )
-    response = client.models.generate_content(
-        model=MODEL_NAME,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=LLMCoverageAnalysis,
-            temperature=0.1,
-        ),
-    )
-    return LLMCoverageAnalysis.model_validate_json(response.text)
+    analysis.verified_citations = verify_citations(policy_text, analysis.cited_clauses)
+    return analysis
 
 
 def classify_claim_triage(policy_text: str, claim: ClaimTriageRequest) -> LLMClaimClassification:
-    """Classify an incoming claim, detect missing documents, and draft Hebrew ops & customer text."""
+    """Classify an incoming claim using RAG-retrieved policy chunks."""
+    chunks = retrieve_relevant_chunks(policy_text, claim.incident_description, top_k=5)
+    context_text = _format_chunks_for_prompt(chunks, policy_text)
+
     client = _get_client()
     if client is None:
-        return _offline_classify_claim(policy_text, claim)
+        return _offline_classify_claim(context_text, claim)
 
     prompt = (
         "אתה מערכת מיון תביעות (Claims Triage) של חברת ביטוח ישראלית. "
-        "נתח את פרטי התביעה מול נוסח הפוליסה, זהה מסמכים חסרים מתוך המסמכים שצורפו, "
+        "נתח את פרטי התביעה מול הקטעים הרלוונטיים מהפוליסה, זהה מסמכים חסרים מתוך המסמכים שצורפו, "
         "צטט סעיפים בפורמט [עמוד X], ונסח תקציר לתפעול והודעה אמפתית בעברית ללקוח.\n\n"
-        f"טקסט הפוליסה:\n{policy_text}\n\n"
+        f"קטעים רלוונטיים מהפוליסה:\n{context_text}\n\n"
         f"פרטי התביעה:\n"
         f"- תאריך אירוע: {claim.incident_date.isoformat()}\n"
         f"- תיאור: {claim.incident_description}\n"
@@ -263,4 +291,3 @@ def classify_claim_triage(policy_text: str, claim: ClaimTriageRequest) -> LLMCla
         ),
     )
     return LLMClaimClassification.model_validate_json(response.text)
-

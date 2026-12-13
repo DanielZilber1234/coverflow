@@ -54,6 +54,7 @@ class LLMCoverageAnalysis(BaseModel):
     cited_clauses: list[str] = Field(description="ציטוטים מדויקים ומספרי עמודים מהפוליסה")
     conditions_or_caveats: list[str] = Field(description="תנאים מקדימים או סייגים רלוונטיים")
     confidence_score: float = Field(ge=0.0, le=1.0)
+    verified_citations: list[dict] = Field(default_factory=list)
 
 
 class DeterministicFinancialBreakdown(BaseModel):
