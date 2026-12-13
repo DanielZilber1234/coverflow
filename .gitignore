@@ -1,0 +1,15 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Secrets & Local DB
+.env
+*.db
+*.sqlite3
+
+# Frontend
+node_modules/
+dist/
+
