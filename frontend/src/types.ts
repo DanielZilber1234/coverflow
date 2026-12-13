@@ -29,6 +29,13 @@ export interface PolicyRecord extends PolicyIdentity {
   page_count: number;
 }
 
+export interface PolicyPreviewResponse {
+  filename: string;
+  page_count: number;
+  raw_text: string;
+  extracted_identity: PolicyIdentity;
+}
+
 export interface CoverageQuestionRequest {
   question: string;
   driver_age?: number | null;
@@ -57,6 +64,7 @@ export interface DeterministicFinancialBreakdown {
   calculated_deductible_ils: number;
   estimated_insurer_payout_ils: number;
   calculation_notes: string[];
+  missing_context_warnings?: string[];
 }
 
 export interface CoverageAnswer {

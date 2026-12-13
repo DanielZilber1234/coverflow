@@ -4,6 +4,7 @@ import type {
   ClaimTriageResult,
   CoverageAnswer,
   CoverageQuestionRequest,
+  PolicyPreviewResponse,
   PolicyRecord,
 } from "./types";
 
@@ -48,6 +49,29 @@ export async function uploadPolicyPdf(file: File): Promise<PolicyRecord> {
   const res = await fetch(`${API_BASE}/api/policies/upload`, {
     method: "POST",
     body: formData,
+  });
+  return handleResponse(res);
+}
+
+export async function extractPolicyPreview(
+  file: File
+): Promise<PolicyPreviewResponse> {
+  const formData = new FormData();
+  formData.append("file", file);
+  const res = await fetch(`${API_BASE}/api/policies/extract-preview`, {
+    method: "POST",
+    body: formData,
+  });
+  return handleResponse(res);
+}
+
+export async function confirmPolicy(
+  payload: PolicyPreviewResponse
+): Promise<PolicyRecord> {
+  const res = await fetch(`${API_BASE}/api/policies/confirm`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
   });
   return handleResponse(res);
 }

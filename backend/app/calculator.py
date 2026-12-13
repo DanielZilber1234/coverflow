@@ -13,6 +13,18 @@ def evaluate_deterministic_rules(
     """Evaluate deterministic policy validity, waiting periods, driver rules, and ILS payout."""
     check_date = incident_date or date.today()
     notes: list[str] = []
+    missing_warnings: list[str] = []
+
+    if policy.policy_type == PolicyType.CAR and driver_age is None:
+        missing_warnings.append(
+            "לא צוין גיל נהג — החישוב מניח נהג מעל גיל 24 (ללא תוספת השתתפות עצמית לנהג צעיר)."
+        )
+    if incident_date is None:
+        missing_warnings.append("לא צוין תאריך אירוע — הבדיקה בוצעה לפי התאריך הנוכחי.")
+    if estimated_damage_ils is None:
+        missing_warnings.append(
+            "לא הוזן סכום נזק משוער — מוצגת השתתפות עצמית בלבד ללא חישוב שיפוי נטו."
+        )
 
     if check_date < policy.start_date or check_date > policy.expiration_date:
         reason = (
@@ -26,6 +38,7 @@ def evaluate_deterministic_rules(
             calculated_deductible_ils=0.0,
             estimated_insurer_payout_ils=0.0,
             calculation_notes=notes,
+            missing_context_warnings=missing_warnings,
         )
 
     notes.append(
@@ -47,6 +60,7 @@ def evaluate_deterministic_rules(
                 calculated_deductible_ils=0.0,
                 estimated_insurer_payout_ils=0.0,
                 calculation_notes=notes,
+                missing_context_warnings=missing_warnings,
             )
         notes.append(
             f"תקופת אכשרה הושלמה ({elapsed_days} ימים >= {policy.waiting_period_days} ימים)."
@@ -74,6 +88,7 @@ def evaluate_deterministic_rules(
                 calculated_deductible_ils=0.0,
                 estimated_insurer_payout_ils=0.0,
                 calculation_notes=notes,
+                missing_context_warnings=missing_warnings,
             )
         deductible += policy.young_driver_extra_deductible_ils
         notes.append(
@@ -90,6 +105,7 @@ def evaluate_deterministic_rules(
             calculated_deductible_ils=deductible,
             estimated_insurer_payout_ils=0.0,
             calculation_notes=notes,
+            missing_context_warnings=missing_warnings,
         )
 
     effective_deductible = min(deductible, estimated_damage_ils)
@@ -115,4 +131,5 @@ def evaluate_deterministic_rules(
         calculated_deductible_ils=effective_deductible,
         estimated_insurer_payout_ils=capped_payout,
         calculation_notes=notes,
+        missing_context_warnings=missing_warnings,
     )
