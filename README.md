@@ -5,11 +5,18 @@
 ---
 
 ## Live UI Preview
-The full Hebrew RTL interface (`<html lang="he" dir="rtl">`) runs at `http://localhost:5173` with four interactive workspaces:
-1. **Policy Assistant (`עוזר פוליסה וכיסוי`)**: PDF/image upload with Human-in-the-Loop field verification, grounded `[עמוד X]` citations with verification badges, and step-by-step deterministic payout math.
-2. **Claims Triage (`מיון תביעות לתפעול`)**: Automated claim classification, missing-document detection, empathetic Hebrew customer drafts, CRM JSON payload, and red Hard-Stop override banners.
-3. **Portfolio Analyzer (`ניתוח תיק וכפילויות`)**: Cross-policy overlap detection, annual savings calculation, and coverage gap severity alerts.
-4. **AI Observability & FinOps (`לוג בקרה וביצועים`)**: Real-time KPI cards for AI requests, input/output tokens, USD API cost, operational hours saved, and per-request audit logs.
+
+### Policy Assistant & Deterministic Payout Breakdown
+![Policy Assistant & Deterministic Payout Breakdown](docs/screenshots/policy-assistant.png)
+
+### Automated Claims Triage & Missing-Document Detection
+![Automated Claims Triage & Missing-Document Detection](docs/screenshots/claims-triage.png)
+
+### Cross-Policy Duplicate & Coverage Gap Analyzer
+![Cross-Policy Duplicate & Coverage Gap Analyzer](docs/screenshots/cross-policy.png)
+
+### FinOps Observability & Live AI Telemetry
+![FinOps Observability & Live AI Telemetry](docs/screenshots/finops-telemetry.png)
 
 ---
 
