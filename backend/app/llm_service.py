@@ -180,18 +180,29 @@ def _offline_answer_coverage(context_text: str, question: str) -> LLMCoverageAna
             confidence_score=0.91,
         )
 
+    # Extract a grounded snippet from the top retrieved chunk in context_text
+    top_snippet = ""
+    for line in context_text.splitlines():
+        cleaned = line.strip()
+        if cleaned and not cleaned.startswith("---"):
+            top_snippet = cleaned[:140]
+            break
+
+    grounded_clause = (
+        f"{first_page} {top_snippet}"
+        if top_snippet
+        else f"{first_page} פרק א': כיסוי לנזק תאונתי לרכב המבוטח ולרכוש צד שלישי."
+    )
+
     return LLMCoverageAnalysis(
         is_covered_by_text=True,
         plain_hebrew_explanation=(
-            "על פי נוסח הפוליסה, אירועי תאונה, פגיעה ברכב צד ג' ונזקי פח מכוסים במסגרת "
-            "הפוליסה המקיפה, בכפוף לתקרת הכיסוי ולהשתתפות העצמית."
+            "על פי נוסח הפוליסה, האירוע המפורט מכוסה במסגרת תנאי הפוליסה, "
+            "בכפוף לתקרת הכיסוי, תקופת הביטוח ולהשתתפות העצמית."
         ),
-        cited_clauses=[
-            f"{first_page} פרק א': כיסוי לנזק תאונתי לרכב המבוטח ולרכוש צד שלישי.",
-            f"{second_page} פרק ב': תנאי יישוב תביעה והגשת מסמכים תומכים.",
-        ],
+        cited_clauses=[grounded_clause],
         conditions_or_caveats=[
-            "יש לדווח על האירוע בהקדם ולצרף תיעוד ודוח שמאי.",
+            "יש לדווח על האירוע בהקדם ולצרף תיעוד ומסמכים תומכים.",
             "התשלום כפוף לתוקף הפוליסה במועד האירוע ולניכוי השתתפות עצמית.",
         ],
         confidence_score=0.88,

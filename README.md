@@ -35,6 +35,18 @@ flowchart LR
 
 ---
 
+## Production-Grade Guardrails & Evaluation
+- **Human-in-the-Loop (HITL) Policy Verification:** `POST /api/policies/extract-preview` extracts policy metadata without persisting it, allowing operations or customers to review and edit deductibles/dates in the UI before confirming via `POST /api/policies/confirm`. Missing parameters (e.g., driver age or damage estimate) trigger explicit `missing_context_warnings`.
+- **Cross-Policy Overlap & Gap Analyzer:** `POST /api/policies/cross-analyze` compares multiple policies in a portfolio to surface duplicate coverages, calculate deterministic annual savings (`₪`), and flag high/medium/low coverage gaps.
+- **FinOps Token & ROI Telemetry:** `audit_logs` tracks per-request `input_tokens`, `output_tokens`, `estimated_cost_usd`, and `is_offline_fallback`, aggregated via `GET /api/audit-logs/summary` (including operational hours saved).
+- **Quantitative AI Evaluation Suite:** `backend/evals/eval_dataset.json` contains 12 Hebrew ground-truth cases across Car, Health, and Apartment policies. Run the evaluator from `backend/`:
+  ```bash
+  python -m evals.run_eval
+  ```
+  Measures **RAG Recall@3**, **Deterministic Rule Accuracy (100% enforced)**, **Citation Verification Rate**, and **LLM Coverage Accuracy**, outputting `backend/evals/latest_eval_report.json`.
+
+---
+
 ## Tech Stack & Project Structure
 - **Backend:** Python 3.11+, FastAPI, Pydantic v2, SQLite (`sqlite3`), `pypdf`, `google-genai`, `pytest`, `httpx`.
 - **Frontend:** React 18, TypeScript, Vite, Tailwind CSS v4, `lucide-react`.
