@@ -1,3 +1,4 @@
+import base64
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date
@@ -7,6 +8,7 @@ from typing import Optional
 
 from google import genai
 from google.genai import types
+from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 
 from app.citation_verifier import verify_citations
@@ -24,7 +26,17 @@ from app.schemas import (
 )
 
 MODEL_NAME = "gemini-2.5-flash"
-_PLACEHOLDER_KEY = "your_gemini_api_key_here"
+OPENAI_MODEL = "gpt-4o-mini"
+_GEMINI_PLACEHOLDER = "your_gemini_api_key_here"
+_OPENAI_PLACEHOLDER = "your_openai_api_key_here"
+
+
+class _LLMCoverageSchema(BaseModel):
+    is_covered_by_text: bool = Field(description="האם האירוע מכוסה לפי נוסח הפוליסה")
+    plain_hebrew_explanation: str = Field(description="הסבר ברור ותמציתי בעברית למבוטח")
+    cited_clauses: list[str] = Field(description="ציטוטים מדויקים ומספרי עמודים מהפוליסה")
+    conditions_or_caveats: list[str] = Field(description="תנאים מקדימים או סייגים רלוונטיים")
+    confidence_score: float = Field(ge=0.0, le=1.0)
 
 
 @dataclass
@@ -40,14 +52,18 @@ _last_usage_var: ContextVar[LLMUsageMetrics] = ContextVar(
 )
 
 
-def calculate_gemini_cost_usd(
+def calculate_llm_cost_usd(
     input_tokens: int, output_tokens: int, is_offline_fallback: bool
 ) -> float:
-    """Compute estimated Gemini 2.5 Flash cost ($0.15/1M input, $0.60/1M output)."""
+    """Compute estimated LLM cost ($0.15/1M input, $0.60/1M output for gpt-4o-mini & gemini-2.5-flash)."""
     if is_offline_fallback:
         return 0.0
     cost = (input_tokens / 1_000_000) * 0.15 + (output_tokens / 1_000_000) * 0.60
     return round(cost, 6)
+
+
+# Backward-compatible alias for existing tests
+calculate_gemini_cost_usd = calculate_llm_cost_usd
 
 
 def get_last_usage_metrics() -> LLMUsageMetrics:
@@ -68,7 +84,7 @@ def _record_offline_usage(input_text: str, output_text: str) -> None:
     )
 
 
-def _record_online_usage(response: object) -> None:
+def _record_gemini_usage(response: object) -> None:
     usage_meta = getattr(response, "usage_metadata", None)
     in_tok = int(getattr(usage_meta, "prompt_token_count", 0) or 0)
     out_tok = int(getattr(usage_meta, "candidates_token_count", 0) or 0)
@@ -76,24 +92,38 @@ def _record_online_usage(response: object) -> None:
         LLMUsageMetrics(
             input_tokens=in_tok,
             output_tokens=out_tok,
-            estimated_cost_usd=calculate_gemini_cost_usd(in_tok, out_tok, False),
+            estimated_cost_usd=calculate_llm_cost_usd(in_tok, out_tok, False),
             is_offline_fallback=False,
         )
     )
 
 
-class _LLMCoverageSchema(BaseModel):
-    is_covered_by_text: bool = Field(description="האם האירוע מכוסה לפי נוסח הפוליסה")
-    plain_hebrew_explanation: str = Field(description="הסבר ברור ותמציתי בעברית למבוטח")
-    cited_clauses: list[str] = Field(description="ציטוטים מדויקים ומספרי עמודים מהפוליסה")
-    conditions_or_caveats: list[str] = Field(description="תנאים מקדימים או סייגים רלוונטיים")
-    confidence_score: float = Field(ge=0.0, le=1.0)
+def _record_openai_usage(completion: object) -> None:
+    usage = getattr(completion, "usage", None)
+    in_tok = int(getattr(usage, "prompt_tokens", 0) or 0)
+    out_tok = int(getattr(usage, "completion_tokens", 0) or 0)
+    _last_usage_var.set(
+        LLMUsageMetrics(
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            estimated_cost_usd=calculate_llm_cost_usd(in_tok, out_tok, False),
+            is_offline_fallback=False,
+        )
+    )
+
+
+def _get_openai_client() -> Optional[AsyncOpenAI]:
+    """Return an AsyncOpenAI client when OPENAI_API_KEY is configured, else None."""
+    api_key = (os.getenv("OPENAI_API_KEY") or "").strip()
+    if not api_key or api_key == _OPENAI_PLACEHOLDER:
+        return None
+    return AsyncOpenAI(api_key=api_key)
 
 
 def _get_client() -> Optional[genai.Client]:
-    """Return a configured Gemini client, or None when running in offline fallback mode."""
+    """Return a configured Gemini client, or None when running without GEMINI_API_KEY."""
     api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
-    if not api_key or api_key == _PLACEHOLDER_KEY:
+    if not api_key or api_key == _GEMINI_PLACEHOLDER:
         return None
     return genai.Client(api_key=api_key)
 
@@ -116,7 +146,7 @@ def _format_chunks_for_prompt(chunks: list[dict], fallback_text: str) -> str:
 
 
 def _offline_extract_policy_identity(policy_text: str) -> PolicyIdentity:
-    """Deterministic realistic fallback when GEMINI_API_KEY is not configured."""
+    """Deterministic realistic fallback when no LLM API key is configured."""
     young_covered = "אינה כוללת" not in policy_text and "ללא נהג צעיר" not in policy_text
     return PolicyIdentity(
         policy_number="CF-IL-2025-88412",
@@ -180,7 +210,6 @@ def _offline_answer_coverage(context_text: str, question: str) -> LLMCoverageAna
             confidence_score=0.91,
         )
 
-    # Extract a grounded snippet from the top retrieved chunk in context_text
     top_snippet = ""
     for line in context_text.splitlines():
         cleaned = line.strip()
@@ -210,7 +239,7 @@ def _offline_answer_coverage(context_text: str, question: str) -> LLMCoverageAna
 
 
 def _offline_classify_claim(context_text: str, claim: ClaimTriageRequest) -> LLMClaimClassification:
-    """Realistic Hebrew triage classification fallback when GEMINI_API_KEY is absent."""
+    """Realistic Hebrew triage classification fallback when no LLM API key is configured."""
     markers = _extract_page_markers(context_text)
     cite_page = markers[0]
     desc = claim.incident_description
@@ -276,137 +305,6 @@ def _offline_classify_claim(context_text: str, claim: ClaimTriageRequest) -> LLM
     )
 
 
-async def extract_text_with_vision(file_bytes: bytes, mime_type: str) -> str:
-    """Extract Hebrew policy text from a scanned PDF or image via Gemini Vision or offline fallback."""
-    client = _get_client()
-    if client is None:
-        text = (
-            "--- [עמוד 1] ---\n"
-            f"[חילוץ OCR אופליין עבור קובץ {mime_type}]\n"
-            "פוליסת ביטוח רכב מקיף מס' CF-IL-2025-88412, מגן ישראל ביטוח בע\"מ.\n"
-            "כיסוי לנזקי תאונה, התנגשות וצד ג', השתתפות עצמית בסיסית 1,500 ש\"ח, "
-            "הרחבת נהג צעיר בתוספת 750 ש\"ח."
-        )
-        _record_offline_usage(f"vision:{mime_type}:{len(file_bytes)}", text)
-        return text
-
-    prompt = (
-        "חלץ את כל הטקסט מתוך מסמך הפוליסה הסרוק או התמונה שלפניך בעברית מדויקת. "
-        "חלק את הפלט לעמודים באמצעות הכותרת '--- [עמוד 1] ---', '--- [עמוד 2] ---' וכן הלאה."
-    )
-    response = await client.aio.models.generate_content(
-        model=MODEL_NAME,
-        contents=[
-            prompt,
-            types.Part.from_bytes(data=file_bytes, mime_type=mime_type),
-        ],
-        config=types.GenerateContentConfig(temperature=0.1),
-    )
-    _record_online_usage(response)
-    return (response.text or "").strip()
-
-
-async def extract_policy_identity(policy_text: str) -> PolicyIdentity:
-    """Extract structured PolicyIdentity from raw policy text via Gemini or offline fallback."""
-    client = _get_client()
-    if client is None:
-        identity = _offline_extract_policy_identity(policy_text)
-        _record_offline_usage(policy_text, identity.model_dump_json())
-        return identity
-
-    prompt = (
-        "אתה מומחה ביטוח ישראלי. חלץ את פרטי הפוליסה המובנים מהטקסט הבא בלבד. "
-        "החזר תאריכים בפורמט YYYY-MM-DD, סכומים בשקלים, ורשימות קצרות וברורות בעברית.\n\n"
-        f"טקסט הפוליסה:\n{policy_text}"
-    )
-    response = await client.aio.models.generate_content(
-        model=MODEL_NAME,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=PolicyIdentity,
-            temperature=0.1,
-        ),
-    )
-    _record_online_usage(response)
-    return PolicyIdentity.model_validate_json(response.text)
-
-
-async def answer_coverage_question(policy_text: str, question: str) -> LLMCoverageAnalysis:
-    """Answer a coverage question using RAG chunks and verify [עמוד X] citations."""
-    chunks = retrieve_relevant_chunks(policy_text, question, top_k=5)
-    context_text = _format_chunks_for_prompt(chunks, policy_text)
-
-    client = _get_client()
-    if client is None:
-        analysis = _offline_answer_coverage(context_text, question)
-        _record_offline_usage(f"{context_text}\n{question}", analysis.model_dump_json())
-    else:
-        prompt = (
-            "אתה עוזר ביטוח ישראלי. ענה על שאלת המבוטח אך ורק על בסיס הקטעים הרלוונטיים מהפוליסה שלהלן. "
-            "חובה לצטט מספרי עמודים מדויקים בפורמט [עמוד X] מתוך הקטעים. "
-            "אם הכיסוי אינו מופיע בקטעים, ציין זאת במפורש.\n\n"
-            f"קטעים רלוונטיים מהפוליסה:\n{context_text}\n\n"
-            f"שאלת המבוטח: {question}"
-        )
-        response = await client.aio.models.generate_content(
-            model=MODEL_NAME,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=_LLMCoverageSchema,
-                temperature=0.1,
-            ),
-        )
-        _record_online_usage(response)
-        parsed = _LLMCoverageSchema.model_validate_json(response.text)
-        analysis = LLMCoverageAnalysis(**parsed.model_dump())
-
-    analysis.verified_citations = verify_citations(policy_text, analysis.cited_clauses)
-    return analysis
-
-
-async def classify_claim_triage(
-    policy_text: str, claim: ClaimTriageRequest
-) -> LLMClaimClassification:
-    """Classify an incoming claim using RAG-retrieved policy chunks."""
-    chunks = retrieve_relevant_chunks(policy_text, claim.incident_description, top_k=5)
-    context_text = _format_chunks_for_prompt(chunks, policy_text)
-
-    client = _get_client()
-    if client is None:
-        classification = _offline_classify_claim(context_text, claim)
-        _record_offline_usage(
-            f"{context_text}\n{claim.incident_description}",
-            classification.model_dump_json(),
-        )
-        return classification
-
-    prompt = (
-        "אתה מערכת מיון תביעות (Claims Triage) של חברת ביטוח ישראלית. "
-        "נתח את פרטי התביעה מול הקטעים הרלוונטיים מהפוליסה, זהה מסמכים חסרים מתוך המסמכים שצורפו, "
-        "צטט סעיפים בפורמט [עמוד X], ונסח תקציר לתפעול והודעה אמפתית בעברית ללקוח.\n\n"
-        f"קטעים רלוונטיים מהפוליסה:\n{context_text}\n\n"
-        f"פרטי התביעה:\n"
-        f"- תאריך אירוע: {claim.incident_date.isoformat()}\n"
-        f"- תיאור: {claim.incident_description}\n"
-        f"- גיל נהג: {claim.driver_age}\n"
-        f"- נזק מוערך (₪): {claim.estimated_damage_ils}\n"
-        f"- מסמכים שצורפו: {claim.attached_documents}\n"
-    )
-    response = await client.aio.models.generate_content(
-        model=MODEL_NAME,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=LLMClaimClassification,
-            temperature=0.1,
-        ),
-    )
-    _record_online_usage(response)
-    return LLMClaimClassification.model_validate_json(response.text)
-
-
 def _offline_analyze_cross_policies(policies_data: list[dict]) -> LLMCrossPolicyAnalysis:
     """Realistic Hebrew fallback for cross-policy overlap & gap analysis."""
     policy_numbers = [str(p["record"].policy_number) for p in policies_data]
@@ -455,19 +353,213 @@ def _offline_analyze_cross_policies(policies_data: list[dict]) -> LLMCrossPolicy
     )
 
 
+async def extract_text_with_vision(file_bytes: bytes, mime_type: str) -> str:
+    """Extract Hebrew policy text from a scanned PDF or image via OpenAI/Gemini Vision or offline fallback."""
+    prompt = (
+        "חלץ את כל הטקסט מתוך מסמך הפוליסה הסרוק או התמונה שלפניך בעברית מדויקת. "
+        "חלק את הפלט לעמודים באמצעות הכותרת '--- [עמוד 1] ---', '--- [עמוד 2] ---' וכן הלאה."
+    )
+
+    openai_client = _get_openai_client()
+    if openai_client is not None:
+        if mime_type not in ("image/png", "image/jpeg"):
+            raise ValueError(
+                "חילוץ OCR מ-PDF סרוק נתמך כרגע עם Gemini Vision בלבד. "
+                "כאשר מוגדר OpenAI, אנא העלה תמונה (PNG או JPG) של עמודי הפוליסה."
+            )
+        b64_data = base64.b64encode(file_bytes).decode("utf-8")
+        completion = await openai_client.chat.completions.create(
+            model=OPENAI_MODEL,
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": f"data:{mime_type};base64,{b64_data}"},
+                        },
+                    ],
+                }
+            ],
+            temperature=0.1,
+        )
+        _record_openai_usage(completion)
+        return (completion.choices[0].message.content or "").strip()
+
+    gemini_client = _get_client()
+    if gemini_client is not None:
+        response = await gemini_client.aio.models.generate_content(
+            model=MODEL_NAME,
+            contents=[
+                prompt,
+                types.Part.from_bytes(data=file_bytes, mime_type=mime_type),
+            ],
+            config=types.GenerateContentConfig(temperature=0.1),
+        )
+        _record_gemini_usage(response)
+        return (response.text or "").strip()
+
+    text = (
+        "--- [עמוד 1] ---\n"
+        f"[חילוץ OCR אופליין עבור קובץ {mime_type}]\n"
+        "פוליסת ביטוח רכב מקיף מס' CF-IL-2025-88412, מגן ישראל ביטוח בע\"מ.\n"
+        "כיסוי לנזקי תאונה, התנגשות וצד ג', השתתפות עצמית בסיסית 1,500 ש\"ח, "
+        "הרחבת נהג צעיר בתוספת 750 ש\"ח."
+    )
+    _record_offline_usage(f"vision:{mime_type}:{len(file_bytes)}", text)
+    return text
+
+
+async def extract_policy_identity(policy_text: str) -> PolicyIdentity:
+    """Extract structured PolicyIdentity from raw policy text via OpenAI, Gemini, or offline fallback."""
+    prompt = (
+        "אתה מומחה ביטוח ישראלי. חלץ את פרטי הפוליסה המובנים מהטקסט הבא בלבד. "
+        "החזר תאריכים בפורמט YYYY-MM-DD, סכומים בשקלים, ורשימות קצרות וברורות בעברית.\n\n"
+        f"טקסט הפוליסה:\n{policy_text}"
+    )
+
+    openai_client = _get_openai_client()
+    if openai_client is not None:
+        completion = await openai_client.beta.chat.completions.parse(
+            model=OPENAI_MODEL,
+            messages=[
+                {"role": "system", "content": "אתה מומחה ביטוח ישראלי המחלץ נתוני פוליסה מובנים."},
+                {"role": "user", "content": prompt},
+            ],
+            response_format=PolicyIdentity,
+            temperature=0.1,
+        )
+        _record_openai_usage(completion)
+        return completion.choices[0].message.parsed
+
+    gemini_client = _get_client()
+    if gemini_client is not None:
+        response = await gemini_client.aio.models.generate_content(
+            model=MODEL_NAME,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=PolicyIdentity,
+                temperature=0.1,
+            ),
+        )
+        _record_gemini_usage(response)
+        return PolicyIdentity.model_validate_json(response.text)
+
+    identity = _offline_extract_policy_identity(policy_text)
+    _record_offline_usage(policy_text, identity.model_dump_json())
+    return identity
+
+
+async def answer_coverage_question(policy_text: str, question: str) -> LLMCoverageAnalysis:
+    """Answer a coverage question using RAG chunks and verify [עמוד X] citations."""
+    chunks = retrieve_relevant_chunks(policy_text, question, top_k=5)
+    context_text = _format_chunks_for_prompt(chunks, policy_text)
+    prompt = (
+        "אתה עוזר ביטוח ישראלי. ענה על שאלת המבוטח אך ורק על בסיס הקטעים הרלוונטיים מהפוליסה שלהלן. "
+        "חובה לצטט מספרי עמודים מדויקים בפורמט [עמוד X] מתוך הקטעים. "
+        "אם הכיסוי אינו מופיע בקטעים, ציין זאת במפורש.\n\n"
+        f"קטעים רלוונטיים מהפוליסה:\n{context_text}\n\n"
+        f"שאלת המבוטח: {question}"
+    )
+
+    openai_client = _get_openai_client()
+    if openai_client is not None:
+        completion = await openai_client.beta.chat.completions.parse(
+            model=OPENAI_MODEL,
+            messages=[
+                {"role": "system", "content": "אתה עוזר ביטוח ישראלי המשיב בעברית עם ציטוטי עמודים מדויקים."},
+                {"role": "user", "content": prompt},
+            ],
+            response_format=_LLMCoverageSchema,
+            temperature=0.1,
+        )
+        _record_openai_usage(completion)
+        parsed = completion.choices[0].message.parsed
+        analysis = LLMCoverageAnalysis(**parsed.model_dump())
+    else:
+        gemini_client = _get_client()
+        if gemini_client is not None:
+            response = await gemini_client.aio.models.generate_content(
+                model=MODEL_NAME,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=_LLMCoverageSchema,
+                    temperature=0.1,
+                ),
+            )
+            _record_gemini_usage(response)
+            parsed = _LLMCoverageSchema.model_validate_json(response.text)
+            analysis = LLMCoverageAnalysis(**parsed.model_dump())
+        else:
+            analysis = _offline_answer_coverage(context_text, question)
+            _record_offline_usage(f"{context_text}\n{question}", analysis.model_dump_json())
+
+    analysis.verified_citations = verify_citations(policy_text, analysis.cited_clauses)
+    return analysis
+
+
+async def classify_claim_triage(
+    policy_text: str, claim: ClaimTriageRequest
+) -> LLMClaimClassification:
+    """Classify an incoming claim using RAG-retrieved policy chunks."""
+    chunks = retrieve_relevant_chunks(policy_text, claim.incident_description, top_k=5)
+    context_text = _format_chunks_for_prompt(chunks, policy_text)
+    prompt = (
+        "אתה מערכת מיון תביעות (Claims Triage) של חברת ביטוח ישראלית. "
+        "נתח את פרטי התביעה מול הקטעים הרלוונטיים מהפוליסה, זהה מסמכים חסרים מתוך המסמכים שצורפו, "
+        "צטט סעיפים בפורמט [עמוד X], ונסח תקציר לתפעול והודעה אמפתית בעברית ללקוח.\n\n"
+        f"קטעים רלוונטיים מהפוליסה:\n{context_text}\n\n"
+        f"פרטי התביעה:\n"
+        f"- תאריך אירוע: {claim.incident_date.isoformat()}\n"
+        f"- תיאור: {claim.incident_description}\n"
+        f"- גיל נהג: {claim.driver_age}\n"
+        f"- נזק מוערך (₪): {claim.estimated_damage_ils}\n"
+        f"- מסמכים שצורפו: {claim.attached_documents}\n"
+    )
+
+    openai_client = _get_openai_client()
+    if openai_client is not None:
+        completion = await openai_client.beta.chat.completions.parse(
+            model=OPENAI_MODEL,
+            messages=[
+                {"role": "system", "content": "אתה מערכת מיון תביעות ביטוח (Claims Triage) בישראל."},
+                {"role": "user", "content": prompt},
+            ],
+            response_format=LLMClaimClassification,
+            temperature=0.1,
+        )
+        _record_openai_usage(completion)
+        return completion.choices[0].message.parsed
+
+    gemini_client = _get_client()
+    if gemini_client is not None:
+        response = await gemini_client.aio.models.generate_content(
+            model=MODEL_NAME,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=LLMClaimClassification,
+                temperature=0.1,
+            ),
+        )
+        _record_gemini_usage(response)
+        return LLMClaimClassification.model_validate_json(response.text)
+
+    classification = _offline_classify_claim(context_text, claim)
+    _record_offline_usage(
+        f"{context_text}\n{claim.incident_description}",
+        classification.model_dump_json(),
+    )
+    return classification
+
+
 async def analyze_cross_policies(
     policies_data: list[dict],
 ) -> LLMCrossPolicyAnalysis:
     """Analyze overlaps and coverage gaps across multiple policies."""
-    client = _get_client()
-    if client is None:
-        analysis = _offline_analyze_cross_policies(policies_data)
-        _record_offline_usage(
-            "\n".join(str(p.get("raw_text", ""))[:500] for p in policies_data),
-            analysis.model_dump_json(),
-        )
-        return analysis
-
     formatted_policies: list[str] = []
     for item in policies_data:
         rec = item["record"]
@@ -487,14 +579,38 @@ async def analyze_cross_policies(
         "3. סיכום מנהלים קצר וברור בעברית.\n\n"
         + "\n\n".join(formatted_policies)
     )
-    response = await client.aio.models.generate_content(
-        model=MODEL_NAME,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=LLMCrossPolicyAnalysis,
+
+    openai_client = _get_openai_client()
+    if openai_client is not None:
+        completion = await openai_client.beta.chat.completions.parse(
+            model=OPENAI_MODEL,
+            messages=[
+                {"role": "system", "content": "אתה יועץ ביטוח בכיר המנתח כפילויות ופערי כיסוי."},
+                {"role": "user", "content": prompt},
+            ],
+            response_format=LLMCrossPolicyAnalysis,
             temperature=0.1,
-        ),
+        )
+        _record_openai_usage(completion)
+        return completion.choices[0].message.parsed
+
+    gemini_client = _get_client()
+    if gemini_client is not None:
+        response = await gemini_client.aio.models.generate_content(
+            model=MODEL_NAME,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=LLMCrossPolicyAnalysis,
+                temperature=0.1,
+            ),
+        )
+        _record_gemini_usage(response)
+        return LLMCrossPolicyAnalysis.model_validate_json(response.text)
+
+    analysis = _offline_analyze_cross_policies(policies_data)
+    _record_offline_usage(
+        "\n".join(str(p.get("raw_text", ""))[:500] for p in policies_data),
+        analysis.model_dump_json(),
     )
-    _record_online_usage(response)
-    return LLMCrossPolicyAnalysis.model_validate_json(response.text)
+    return analysis

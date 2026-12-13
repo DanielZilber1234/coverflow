@@ -68,7 +68,7 @@ export function AuditLogsTab() {
           <div dir="ltr" className="mt-2 text-right text-2xl font-extrabold text-slate-900">
             {summary ? `$${summary.total_cost_usd.toFixed(6)}` : "—"}
           </div>
-          <div className="mt-1 text-xs text-slate-500">תמחור Gemini 2.5 Flash</div>
+          <div className="mt-1 text-xs text-slate-500">תמחור $0.15/$0.60 ל-1M טוקנים</div>
         </div>
 
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5 shadow-sm">
@@ -154,7 +154,7 @@ export function AuditLogsTab() {
                             : "bg-emerald-50 text-emerald-700"
                         }`}
                       >
-                        {log.is_offline_fallback ? "Offline Fallback" : "Gemini Live"}
+                        {log.is_offline_fallback ? "Offline Fallback" : "AI Live"}
                       </span>
                     </td>
                     <td className="px-3 py-2.5 text-xs text-slate-700">
